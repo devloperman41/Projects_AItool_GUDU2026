@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, workspace defaults, currency preference, and Focus Debt totals.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the workspace.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (PII, strictly owner-only).",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "currency": {
+          "type": "string",
+          "description": "Preferred billing currency code.",
+          "enum": ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"]
+        },
+        "dailyFocusGoalMinutes": {
+          "type": "number",
+          "description": "Target deep-work minutes per day (15 to 720)."
+        },
+        "defaultFocusMinutes": {
+          "type": "number",
+          "description": "Default focus session length in minutes (5 to 180)."
+        },
+        "defaultBreakMinutes": {
+          "type": "number",
+          "description": "Default short break length in minutes (1 to 60)."
+        },
+        "longBreakMinutes": {
+          "type": "number",
+          "description": "Default long break length in minutes (5 to 90)."
+        },
+        "defaultHourlyRate": {
+          "type": "number",
+          "description": "Default freelancer hourly rate in preferred currency (0 to 1000000)."
+        },
+        "focusDebtMinutes": {
+          "type": "number",
+          "description": "Current unpaid Focus Debt balance in minutes (0 to 100000)."
+        },
+        "debtRepaidMinutes": {
+          "type": "number",
+          "description": "Cumulative Focus Debt minutes repaid (0 to 1000000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "currency",
+        "dailyFocusGoalMinutes",
+        "defaultFocusMinutes",
+        "defaultBreakMinutes",
+        "longBreakMinutes",
+        "defaultHourlyRate",
+        "focusDebtMinutes",
+        "debtRepaidMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Client or internal project with hourly rate and billable settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "client": {
+          "type": "string",
+          "description": "Optional client or organization name.",
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color swatch for chart and indicator display.",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "maxLength": 7
+        },
+        "hourlyRate": {
+          "type": "number",
+          "description": "Billable hourly rate in user currency (0 to 1000000)."
+        },
+        "billable": {
+          "type": "boolean",
+          "description": "Whether logged sessions count toward billable earnings."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the project is archived."
+        },
+        "targetHours": {
+          "type": "number",
+          "description": "Planned or budgeted hours for the project (0 to 10000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when project was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "client",
+        "color",
+        "hourlyRate",
+        "billable",
+        "archived",
+        "targetHours",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimeEntry": {
+      "title": "TimeEntry",
+      "description": "Logged focus, break, or manual time entry with earnings snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Referenced project document ID, or empty string if unassigned.",
+          "maxLength": 128
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Snapshot of project name at logging time.",
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "description": "Task or session label.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "mode": {
+          "type": "string",
+          "description": "Entry classification.",
+          "enum": ["focus", "break", "manual"]
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Session start epoch milliseconds."
+        },
+        "endedAtMs": {
+          "type": "number",
+          "description": "Session end epoch milliseconds."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Duration in seconds (1 to 86400)."
+        },
+        "billable": {
+          "type": "boolean",
+          "description": "Whether entry is billable."
+        },
+        "hourlyRate": {
+          "type": "number",
+          "description": "Applied hourly rate snapshot."
+        },
+        "earnings": {
+          "type": "number",
+          "description": "Calculated earnings snapshot."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency code for earnings snapshot.",
+          "enum": ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"]
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional session reflection or invoice notes.",
+          "maxLength": 500
+        },
+        "debtDeltaMinutes": {
+          "type": "number",
+          "description": "Positive when adding Focus Debt, negative when repaying Focus Debt (-1440 to 1440)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was logged."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last edit."
+        }
+      },
+      "required": [
+        "userId",
+        "projectId",
+        "projectName",
+        "title",
+        "mode",
+        "startedAtMs",
+        "endedAtMs",
+        "durationSeconds",
+        "billable",
+        "hourlyRate",
+        "earnings",
+        "currency",
+        "notes",
+        "debtDeltaMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimerState": {
+      "title": "TimerState",
+      "description": "Timestamp-persisted active focus or break timer state per user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "description": "Timer mode.",
+          "enum": ["focus", "shortBreak", "longBreak"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Timer run status.",
+          "enum": ["idle", "running", "paused"]
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Total target duration of current block in seconds (60 to 14400)."
+        },
+        "remainingSeconds": {
+          "type": "number",
+          "description": "Remaining seconds when paused or idle (0 to 14400)."
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the current run started (0 if idle)."
+        },
+        "endAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the timer is scheduled to finish (0 if not running)."
+        },
+        "sessionTitle": {
+          "type": "string",
+          "description": "Active task label for the timer session.",
+          "maxLength": 140
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Active project document ID or empty string.",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last timer state transition."
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "status",
+        "durationSeconds",
+        "remainingSeconds",
+        "startedAtMs",
+        "endAtMs",
+        "sessionTitle",
+        "projectId",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, default currency (INR), goals, and Focus Debt totals. Strictly owner-only."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "User-owned projects with hourly billable rates and target hours."
+    },
+    "/timeEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/TimeEntry" },
+      "description": "User-owned focus, break, and manual time entries with billable earnings snapshots."
+    },
+    "/timerState/{userId}": {
+      "schema": { "$ref": "#/entities/TimerState" },
+      "description": "User-owned timestamp-persisted focus/break timer state synchronized across tabs and sessions."
+    }
+  }
+}

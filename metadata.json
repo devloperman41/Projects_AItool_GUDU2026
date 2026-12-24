@@ -1,0 +1,6 @@
+{
+  "name": "Taskora",
+  "description": "Minimalist SaaS productivity, focus timer, time tracking, Focus Debt, and freelancer earnings workspace for independent builders and consultants.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

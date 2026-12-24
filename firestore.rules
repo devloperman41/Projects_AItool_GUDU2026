@@ -1,0 +1,375 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCurrency(code) {
+      return code is string && code in ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'CAD', 'SGD', 'AED'];
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // --- Entity Validation Blueprints (NO existing() or diff() inside helpers) ---
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+        'userId',
+        'displayName',
+        'email',
+        'currency',
+        'dailyFocusGoalMinutes',
+        'defaultFocusMinutes',
+        'defaultBreakMinutes',
+        'longBreakMinutes',
+        'defaultHourlyRate',
+        'focusDebtMinutes',
+        'debtRepaidMinutes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'displayName',
+        'email',
+        'currency',
+        'dailyFocusGoalMinutes',
+        'defaultFocusMinutes',
+        'defaultBreakMinutes',
+        'longBreakMinutes',
+        'defaultHourlyRate',
+        'focusDebtMinutes',
+        'debtRepaidMinutes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string && isValidId(data.userId) && data.userId == uid && data.userId == request.auth.uid &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      isValidCurrency(data.currency) &&
+      data.dailyFocusGoalMinutes is number && data.dailyFocusGoalMinutes >= 15 && data.dailyFocusGoalMinutes <= 720 &&
+      data.defaultFocusMinutes is number && data.defaultFocusMinutes >= 5 && data.defaultFocusMinutes <= 180 &&
+      data.defaultBreakMinutes is number && data.defaultBreakMinutes >= 1 && data.defaultBreakMinutes <= 60 &&
+      data.longBreakMinutes is number && data.longBreakMinutes >= 5 && data.longBreakMinutes <= 90 &&
+      data.defaultHourlyRate is number && data.defaultHourlyRate >= 0 && data.defaultHourlyRate <= 1000000 &&
+      data.focusDebtMinutes is number && data.focusDebtMinutes >= 0 && data.focusDebtMinutes <= 100000 &&
+      data.debtRepaidMinutes is number && data.debtRepaidMinutes >= 0 && data.debtRepaidMinutes <= 1000000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+        'userId',
+        'name',
+        'client',
+        'color',
+        'hourlyRate',
+        'billable',
+        'archived',
+        'targetHours',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'name',
+        'client',
+        'color',
+        'hourlyRate',
+        'billable',
+        'archived',
+        'targetHours',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string && isValidId(data.userId) && data.userId == request.auth.uid &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.client is string && data.client.size() <= 80 &&
+      isValidHexColor(data.color) &&
+      data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 1000000 &&
+      data.billable is bool &&
+      data.archived is bool &&
+      data.targetHours is number && data.targetHours >= 0 && data.targetHours <= 10000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTimeEntry(data) {
+      return data.keys().hasAll([
+        'userId',
+        'projectId',
+        'projectName',
+        'title',
+        'mode',
+        'startedAtMs',
+        'endedAtMs',
+        'durationSeconds',
+        'billable',
+        'hourlyRate',
+        'earnings',
+        'currency',
+        'notes',
+        'debtDeltaMinutes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'projectId',
+        'projectName',
+        'title',
+        'mode',
+        'startedAtMs',
+        'endedAtMs',
+        'durationSeconds',
+        'billable',
+        'hourlyRate',
+        'earnings',
+        'currency',
+        'notes',
+        'debtDeltaMinutes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string && isValidId(data.userId) && data.userId == request.auth.uid &&
+      data.projectId is string && data.projectId.size() <= 128 &&
+      (data.projectId == '' || isValidId(data.projectId)) &&
+      data.projectName is string && data.projectName.size() <= 80 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+      data.mode is string && data.mode in ['focus', 'break', 'manual'] &&
+      data.startedAtMs is number && data.startedAtMs >= 1577836800000 &&
+      data.endedAtMs is number && data.endedAtMs >= data.startedAtMs &&
+      data.durationSeconds is number && data.durationSeconds >= 1 && data.durationSeconds <= 86400 &&
+      data.billable is bool &&
+      data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 1000000 &&
+      data.earnings is number && data.earnings >= 0 && data.earnings <= 100000000 &&
+      isValidCurrency(data.currency) &&
+      data.notes is string && data.notes.size() <= 500 &&
+      data.debtDeltaMinutes is number && data.debtDeltaMinutes >= -1440 && data.debtDeltaMinutes <= 1440 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTimerState(data, uid) {
+      return data.keys().hasAll([
+        'userId',
+        'mode',
+        'status',
+        'durationSeconds',
+        'remainingSeconds',
+        'startedAtMs',
+        'endAtMs',
+        'sessionTitle',
+        'projectId',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'mode',
+        'status',
+        'durationSeconds',
+        'remainingSeconds',
+        'startedAtMs',
+        'endAtMs',
+        'sessionTitle',
+        'projectId',
+        'updatedAt'
+      ]) &&
+      data.userId is string && isValidId(data.userId) && data.userId == uid && data.userId == request.auth.uid &&
+      data.mode is string && data.mode in ['focus', 'shortBreak', 'longBreak'] &&
+      data.status is string && data.status in ['idle', 'running', 'paused'] &&
+      data.durationSeconds is number && data.durationSeconds >= 60 && data.durationSeconds <= 14400 &&
+      data.remainingSeconds is number && data.remainingSeconds >= 0 && data.remainingSeconds <= 14400 &&
+      data.startedAtMs is number && data.startedAtMs >= 0 &&
+      data.endAtMs is number && data.endAtMs >= 0 &&
+      data.sessionTitle is string && data.sessionTitle.size() <= 140 &&
+      data.projectId is string && data.projectId.size() <= 128 &&
+      (data.projectId == '' || isValidId(data.projectId)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function ownsProject(projectId) {
+      return exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
+    }
+
+    // --- Collection Rules ---
+
+    // PII-containing private user profile & workspace settings
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update workspace settings & defaults
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'currency',
+            'dailyFocusGoalMinutes',
+            'defaultFocusMinutes',
+            'defaultBreakMinutes',
+            'longBreakMinutes',
+            'defaultHourlyRate',
+            'updatedAt'
+          ]) ||
+          // Action: Adjust Focus Debt balance & repayment total
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'focusDebtMinutes',
+            'debtRepaidMinutes',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Freelancer projects & billable rate cards
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit project metadata or rate
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'client',
+            'color',
+            'hourlyRate',
+            'billable',
+            'archived',
+            'targetHours',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(projectId) && existing().userId == request.auth.uid;
+    }
+
+    // Focus, break, and manual time entries
+    match /timeEntries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(entryId) &&
+        isValidTimeEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().projectId == '' || ownsProject(incoming().projectId));
+      allow update: if isSignedIn() &&
+        isVerified() &&
+        isValidId(entryId) &&
+        isValidTimeEntry(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit time entry details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'projectId',
+            'projectName',
+            'title',
+            'mode',
+            'startedAtMs',
+            'endedAtMs',
+            'durationSeconds',
+            'billable',
+            'hourlyRate',
+            'earnings',
+            'currency',
+            'notes',
+            'debtDeltaMinutes',
+            'updatedAt'
+          ])
+        ) &&
+        (incoming().projectId == '' || incoming().projectId == existing().projectId || ownsProject(incoming().projectId));
+      allow delete: if isSignedIn() && isVerified() && isValidId(entryId) && existing().userId == request.auth.uid;
+    }
+
+    // Timestamp-persisted active focus/break timer state
+    match /timerState/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidTimerState(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidTimerState(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Timer state transition
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mode',
+            'status',
+            'durationSeconds',
+            'remainingSeconds',
+            'startedAtMs',
+            'endAtMs',
+            'sessionTitle',
+            'projectId',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}
