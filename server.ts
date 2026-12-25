@@ -8,13 +8,21 @@ import express, { type NextFunction, type Request, type Response } from 'express
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-type PlanId = 'starter' | 'pro';
+type PlanId = 'starter' | 'pro' | 'extend15' | 'extend30' | 'tier59' | 'tier69' | 'custom';
+
+const CUSTOM_AMOUNT_MIN = 10;
+const CUSTOM_AMOUNT_MAX = 10000;
+
+function calculateDaysForCustomAmount(amountInr: number): number {
+  return Math.max(1, Math.round((amountInr * 30) / 50));
+}
 
 interface PlanConfig {
-  id: PlanId;
+  id: Exclude<PlanId, 'custom'>;
   name: string;
   priceInr: number;
   amountPaise: number;
+  days: number;
   description: string;
 }
 
@@ -22,6 +30,8 @@ interface PendingOrderRecord {
   orderId: string;
   planId: PlanId;
   amountPaise: number;
+  priceInr: number;
+  days: number;
   currency: 'INR';
   customerEmail: string;
   customerName: string;
@@ -29,20 +39,54 @@ interface PendingOrderRecord {
   createdAtMs: number;
 }
 
-const PLAN_CATALOG: Record<PlanId, PlanConfig> = {
+const PLAN_CATALOG: Record<Exclude<PlanId, 'custom'>, PlanConfig> = {
   starter: {
     id: 'starter',
     name: 'Starter',
     priceInr: 50,
     amountPaise: 5000,
-    description: 'Taskora Starter — Monthly Subscription',
+    days: 30,
+    description: 'Taskora Starter — 30 Days Access',
   },
   pro: {
     id: 'pro',
     name: 'Pro',
     priceInr: 99,
     amountPaise: 9900,
-    description: 'Taskora Pro — Monthly Subscription',
+    days: 30,
+    description: 'Taskora Pro — 30 Days Access',
+  },
+  extend15: {
+    id: 'extend15',
+    name: '+15 more days',
+    priceInr: 29,
+    amountPaise: 2900,
+    days: 15,
+    description: 'Taskora Extension — Add 15 More Days',
+  },
+  extend30: {
+    id: 'extend30',
+    name: '+30 more days',
+    priceInr: 50,
+    amountPaise: 5000,
+    days: 30,
+    description: 'Taskora Extension — Add 30 More Days',
+  },
+  tier59: {
+    id: 'tier59',
+    name: '+35 more days',
+    priceInr: 59,
+    amountPaise: 5900,
+    days: 35,
+    description: 'Taskora Extension — ₹59 (35 Days)',
+  },
+  tier69: {
+    id: 'tier69',
+    name: '+41 more days',
+    priceInr: 69,
+    amountPaise: 6900,
+    days: 41,
+    description: 'Taskora Extension — ₹69 (41 Days)',
   },
 };
 
@@ -133,7 +177,17 @@ function cleanInputText(value: unknown, maxLen: number): string {
 }
 
 function parsePlanId(value: unknown): PlanId | null {
-  if (value === 'starter' || value === 'pro') return value;
+  if (
+    value === 'starter' ||
+    value === 'pro' ||
+    value === 'extend15' ||
+    value === 'extend30' ||
+    value === 'tier59' ||
+    value === 'tier69' ||
+    value === 'custom'
+  ) {
+    return value;
+  }
   return null;
 }
 
@@ -216,7 +270,13 @@ app.get('/api/payments/config', (_req: Request, res: Response) => {
       name: plan.name,
       priceInr: plan.priceInr,
       amountPaise: plan.amountPaise,
+      days: plan.days,
     })),
+    customAmount: {
+      minInr: CUSTOM_AMOUNT_MIN,
+      maxInr: CUSTOM_AMOUNT_MAX,
+      daysPer50Inr: 30,
+    },
   });
 });
 
@@ -247,9 +307,38 @@ app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, 
     return;
   }
 
-  const plan = PLAN_CATALOG[planId];
+  let resolvedOrderPlan: {
+    id: PlanId;
+    name: string;
+    priceInr: number;
+    amountPaise: number;
+    days: number;
+    description: string;
+  };
+
+  if (planId === 'custom') {
+    const rawCustom = Number(req.body?.customAmountInr);
+    if (!Number.isInteger(rawCustom) || rawCustom < CUSTOM_AMOUNT_MIN || rawCustom > CUSTOM_AMOUNT_MAX) {
+      res.status(400).json({
+        error: `Please enter a whole rupee amount between ₹${CUSTOM_AMOUNT_MIN} and ₹${CUSTOM_AMOUNT_MAX}.`,
+      });
+      return;
+    }
+    const days = calculateDaysForCustomAmount(rawCustom);
+    resolvedOrderPlan = {
+      id: 'custom',
+      name: `Custom (₹${rawCustom})`,
+      priceInr: rawCustom,
+      amountPaise: rawCustom * 100,
+      days,
+      description: `Taskora Custom — ₹${rawCustom} (${days} ${days === 1 ? 'Day' : 'Days'})`,
+    };
+  } else {
+    resolvedOrderPlan = PLAN_CATALOG[planId];
+  }
+
   const { keyId, keySecret } = getRazorpayCredentials();
-  const receipt = `tsk_${plan.id}_${crypto.randomBytes(6).toString('hex')}`;
+  const receipt = `tsk_${resolvedOrderPlan.id}_${crypto.randomBytes(6).toString('hex')}`;
 
   try {
     const rzpResponse = await fetch(`${RAZORPAY_API_BASE}/orders`, {
@@ -259,12 +348,13 @@ app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, 
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        amount: plan.amountPaise,
+        amount: resolvedOrderPlan.amountPaise,
         currency: 'INR',
         receipt,
         notes: {
-          planId: plan.id,
-          planName: plan.name,
+          planId: resolvedOrderPlan.id,
+          planName: resolvedOrderPlan.name,
+          days: String(resolvedOrderPlan.days),
           customerName,
           customerEmail,
           site: 'taskora.in',
@@ -297,8 +387,10 @@ app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, 
     pruneOrders();
     pendingOrders.set(order.id, {
       orderId: order.id,
-      planId: plan.id,
-      amountPaise: plan.amountPaise,
+      planId: resolvedOrderPlan.id,
+      amountPaise: resolvedOrderPlan.amountPaise,
+      priceInr: resolvedOrderPlan.priceInr,
+      days: resolvedOrderPlan.days,
       currency: 'INR',
       customerEmail,
       customerName,
@@ -308,14 +400,15 @@ app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, 
 
     res.status(200).json({
       orderId: order.id,
-      amount: plan.amountPaise,
+      amount: resolvedOrderPlan.amountPaise,
       currency: 'INR',
       keyId,
       plan: {
-        id: plan.id,
-        name: plan.name,
-        priceInr: plan.priceInr,
-        description: plan.description,
+        id: resolvedOrderPlan.id,
+        name: resolvedOrderPlan.name,
+        priceInr: resolvedOrderPlan.priceInr,
+        days: resolvedOrderPlan.days,
+        description: resolvedOrderPlan.description,
       },
     });
   } catch (err) {
@@ -362,7 +455,9 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
 
   const trackedOrder = pendingOrders.get(orderId);
   const resolvedPlanId: PlanId = trackedOrder?.planId ?? fallbackPlan ?? 'pro';
-  const expectedAmount = trackedOrder?.amountPaise ?? PLAN_CATALOG[resolvedPlanId].amountPaise;
+  const expectedAmount =
+    trackedOrder?.amountPaise ??
+    (resolvedPlanId === 'custom' ? null : PLAN_CATALOG[resolvedPlanId].amountPaise);
 
   // Double-check actual payment status & amount directly with Razorpay
   try {
@@ -382,11 +477,15 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
         status?: string;
       };
 
-      if (
-        payment.order_id !== orderId ||
-        payment.currency !== 'INR' ||
-        payment.amount !== expectedAmount
-      ) {
+      const validAmount =
+        typeof payment.amount === 'number' &&
+        (expectedAmount !== null
+          ? payment.amount === expectedAmount
+          : payment.amount >= CUSTOM_AMOUNT_MIN * 100 &&
+            payment.amount <= CUSTOM_AMOUNT_MAX * 100 &&
+            payment.amount % 100 === 0);
+
+      if (payment.order_id !== orderId || payment.currency !== 'INR' || !validAmount) {
         res.status(400).json({
           verified: false,
           status: 'failed',
@@ -395,7 +494,14 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
         return;
       }
 
+      const paidInr = Math.round((payment.amount ?? 0) / 100);
       const rawStatus = (payment.status || '').toLowerCase();
+      const daysAdded =
+        trackedOrder?.days ??
+        (resolvedPlanId === 'custom'
+          ? calculateDaysForCustomAmount(paidInr)
+          : PLAN_CATALOG[resolvedPlanId].days);
+
       if (rawStatus === 'captured' || rawStatus === 'authorized') {
         res.status(200).json({
           verified: true,
@@ -403,7 +509,8 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
           paymentId,
           orderId,
           planId: resolvedPlanId,
-          amountInr: PLAN_CATALOG[resolvedPlanId].priceInr,
+          amountInr: paidInr,
+          daysAdded,
         });
         return;
       }
@@ -415,7 +522,8 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
           paymentId,
           orderId,
           planId: resolvedPlanId,
-          amountInr: PLAN_CATALOG[resolvedPlanId].priceInr,
+          amountInr: paidInr,
+          daysAdded: 0,
         });
         return;
       }
@@ -426,7 +534,8 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
         paymentId,
         orderId,
         planId: resolvedPlanId,
-        amountInr: PLAN_CATALOG[resolvedPlanId].priceInr,
+        amountInr: paidInr,
+        daysAdded,
       });
       return;
     }
@@ -435,13 +544,21 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
   }
 
   // Signature is cryptographically valid; mark pending if status check could not finish
+  const fallbackInr =
+    trackedOrder?.priceInr ??
+    (resolvedPlanId === 'custom' ? CUSTOM_AMOUNT_MIN : PLAN_CATALOG[resolvedPlanId].priceInr);
   res.status(200).json({
     verified: true,
     status: 'pending',
     paymentId,
     orderId,
     planId: resolvedPlanId,
-    amountInr: PLAN_CATALOG[resolvedPlanId].priceInr,
+    amountInr: fallbackInr,
+    daysAdded:
+      trackedOrder?.days ??
+      (resolvedPlanId === 'custom'
+        ? calculateDaysForCustomAmount(fallbackInr)
+        : PLAN_CATALOG[resolvedPlanId].days),
   });
 });
 

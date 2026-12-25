@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { LegalPage } from './components/LegalPages';
-import { CheckoutHandoff, PaymentStatusHandoff } from './components/PaymentHandoff';
+import { CheckoutHandoff, PaymentStatusHandoff, type VerifiedPaymentDetails } from './components/PaymentHandoff';
 import { AuthView } from './components/AuthView';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { OverviewView } from './components/OverviewView';
@@ -11,24 +11,41 @@ import { TimerView } from './components/TimerView';
 import { ProjectsView } from './components/ProjectsView';
 import { HistoryView } from './components/HistoryView';
 import { AnalyticsView } from './components/AnalyticsView';
+import { BillingView } from './components/BillingView';
 import { SettingsView } from './components/SettingsView';
 import { Logo } from './components/Logo';
 import { useTaskoraData } from './hooks/useTaskoraData';
+import { useSubscription } from './hooks/useSubscription';
 import { useFocusTimer, type CompletedSessionPayload } from './hooks/useFocusTimer';
-import type { PlanId } from './lib/plans';
+import { calculateDaysForCustomAmount, clampCustomAmount, type PlanId } from './lib/plans';
 import type { AppView, Project, PublicPage } from './lib/types';
 
-function readInitialRoute(): { page: PublicPage; plan: PlanId; paymentRef?: string } {
+function readInitialRoute(): {
+  page: PublicPage;
+  plan: PlanId;
+  customAmountInr: number;
+  paymentRef?: string;
+} {
   const params = new URLSearchParams(window.location.search);
   const paymentParam = (params.get('payment') || '').toLowerCase();
   const planParam = (params.get('plan') || '').toLowerCase();
+  const amountParam = Number(params.get('amount') || 59);
+  const customAmountInr = clampCustomAmount(amountParam);
   const paymentRef = params.get('ref') || params.get('payment_id') || undefined;
-  const plan: PlanId = planParam === 'starter' ? 'starter' : 'pro';
+  const plan: PlanId =
+    planParam === 'starter' ||
+    planParam === 'extend15' ||
+    planParam === 'extend30' ||
+    planParam === 'tier59' ||
+    planParam === 'tier69' ||
+    planParam === 'custom'
+      ? planParam
+      : 'pro';
 
-  if (paymentParam === 'success') return { page: 'payment-success', plan, paymentRef };
-  if (paymentParam === 'pending') return { page: 'payment-pending', plan, paymentRef };
+  if (paymentParam === 'success') return { page: 'payment-success', plan, customAmountInr, paymentRef };
+  if (paymentParam === 'pending') return { page: 'payment-pending', plan, customAmountInr, paymentRef };
   if (paymentParam === 'failed' || paymentParam === 'cancelled') {
-    return { page: 'payment-failed', plan, paymentRef };
+    return { page: 'payment-failed', plan, customAmountInr, paymentRef };
   }
 
   const hash = window.location.hash.replace('#', '').toLowerCase();
@@ -44,9 +61,9 @@ function readInitialRoute(): { page: PublicPage; plan: PlanId; paymentRef?: stri
     hash === 'payment-pending' ||
     hash === 'payment-failed'
   ) {
-    return { page: hash, plan, paymentRef };
+    return { page: hash, plan, customAmountInr, paymentRef };
   }
-  return { page: 'landing', plan, paymentRef };
+  return { page: 'landing', plan, customAmountInr, paymentRef };
 }
 
 function TaskoraRouter() {
@@ -64,6 +81,7 @@ function TaskoraRouter() {
   const initialRoute = readInitialRoute();
   const [publicPage, setPublicPage] = useState<PublicPage>(initialRoute.page);
   const [selectedPlan, setSelectedPlan] = useState<PlanId>(initialRoute.plan);
+  const [customAmountInr, setCustomAmountInr] = useState<number>(initialRoute.customAmountInr);
   const [paymentRef, setPaymentRef] = useState<string | undefined>(initialRoute.paymentRef);
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -96,6 +114,7 @@ function TaskoraRouter() {
       const next = readInitialRoute();
       setPublicPage(next.page);
       setSelectedPlan(next.plan);
+      setCustomAmountInr(next.customAmountInr);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -113,6 +132,14 @@ function TaskoraRouter() {
     updateTimeEntry,
     deleteTimeEntry,
   } = useTaskoraData(verifiedUid, Boolean(user?.emailVerified));
+
+  const {
+    subscription,
+    loading: subscriptionLoading,
+    isActive: planActive,
+    daysRemaining,
+    recordVerifiedPayment,
+  } = useSubscription(verifiedUid, Boolean(user?.emailVerified));
 
   const handleTimerComplete = useCallback(
     async (completed: CompletedSessionPayload) => {
@@ -252,10 +279,20 @@ function TaskoraRouter() {
     navigatePublic('auth');
   };
 
-  const handleSelectPlan = (planId: PlanId) => {
+  const handleSelectPlan = (planId: PlanId, nextCustomAmount?: number) => {
     setSelectedPlan(planId);
+    if (typeof nextCustomAmount === 'number') {
+      setCustomAmountInr(clampCustomAmount(nextCustomAmount));
+    }
     setPaymentRef(undefined);
     navigatePublic('checkout');
+  };
+
+  const handleChangePlan = (planId: PlanId, nextCustomAmount?: number) => {
+    setSelectedPlan(planId);
+    if (typeof nextCustomAmount === 'number') {
+      setCustomAmountInr(clampCustomAmount(nextCustomAmount));
+    }
   };
 
   const handlePaymentResult = useCallback(
@@ -263,7 +300,48 @@ function TaskoraRouter() {
       status: 'payment-success' | 'payment-pending' | 'payment-failed',
       planId: PlanId,
       ref?: string,
+      details?: VerifiedPaymentDetails,
     ) => {
+      if (details?.amountInr && planId === 'custom') {
+        setCustomAmountInr(clampCustomAmount(details.amountInr));
+      }
+      if (
+        status === 'payment-success' &&
+        verifiedUid &&
+        details?.paymentId &&
+        details?.orderId
+      ) {
+        const fallbackAmount =
+          planId === 'extend15'
+            ? 29
+            : planId === 'tier59'
+              ? 59
+              : planId === 'tier69'
+                ? 69
+                : planId === 'pro'
+                  ? 99
+                  : planId === 'custom'
+                    ? customAmountInr
+                    : 50;
+        const resolvedAmt = details.amountInr ?? fallbackAmount;
+        const fallbackDays =
+          planId === 'extend15'
+            ? 15
+            : planId === 'tier59'
+              ? 35
+              : planId === 'tier69'
+                ? 41
+                : planId === 'custom'
+                  ? calculateDaysForCustomAmount(resolvedAmt)
+                  : 30;
+        void recordVerifiedPayment({
+          planId,
+          paymentId: details.paymentId,
+          orderId: details.orderId,
+          amountInr: resolvedAmt,
+          daysAdded: details.daysAdded ?? fallbackDays,
+        });
+      }
       setSelectedPlan(planId);
       setPaymentRef(ref);
       setPublicPage(status);
@@ -273,11 +351,14 @@ function TaskoraRouter() {
         status === 'payment-success' ? 'success' : status === 'payment-pending' ? 'pending' : 'failed',
       );
       query.set('plan', planId);
+      if (planId === 'custom') {
+        query.set('amount', String(details?.amountInr ?? customAmountInr));
+      }
       if (ref) query.set('ref', ref);
       window.history.replaceState(null, '', `${window.location.pathname}?${query.toString()}#${status}`);
       window.scrollTo({ top: 0 });
     },
-    [],
+    [verifiedUid, customAmountInr, recordVerifiedPayment],
   );
 
   // Pre-payment handoff screen
@@ -285,9 +366,11 @@ function TaskoraRouter() {
     return (
       <CheckoutHandoff
         planId={selectedPlan}
+        customAmountInr={customAmountInr}
         initialName={profile?.displayName || user?.displayName || ''}
         initialEmail={profile?.email || user?.email || ''}
-        onChangePlan={setSelectedPlan}
+        paidUntilMs={subscription?.paidUntilMs}
+        onChangePlan={handleChangePlan}
         onNavigate={navigatePublic}
         onPaymentResult={handlePaymentResult}
         onOpenWorkspace={() => {
@@ -311,8 +394,11 @@ function TaskoraRouter() {
       <PaymentStatusHandoff
         status={publicPage}
         planId={selectedPlan}
+        customAmountInr={customAmountInr}
         paymentRef={paymentRef}
+        paidUntilMs={subscription?.paidUntilMs}
         onNavigate={navigatePublic}
+        onExtendPlan={handleSelectPlan}
         onOpenWorkspace={() => {
           if (user && user.emailVerified && profile) {
             navigatePublic('landing');
@@ -408,6 +494,8 @@ function TaskoraRouter() {
         profile={profile}
         timerStatus={timer.status}
         timerDisplaySeconds={displaySeconds}
+        planActive={planActive}
+        daysRemaining={daysRemaining}
         onSignOut={() => {
           void signOut();
           navigatePublic('landing');
@@ -418,8 +506,12 @@ function TaskoraRouter() {
             profile={profile}
             projects={projects}
             entries={entries}
+            subscription={subscription}
+            planActive={planActive}
+            daysRemaining={daysRemaining}
             loading={dataLoading}
             onSelectView={setActiveView}
+            onSelectPlan={handleSelectPlan}
             onStartDebtRepay={handleStartDebtRepay}
             onAdjustDebt={adjustFocusDebt}
           />
@@ -475,11 +567,25 @@ function TaskoraRouter() {
           />
         )}
 
+        {activeView === 'billing' && (
+          <BillingView
+            subscription={subscription}
+            loading={subscriptionLoading}
+            isActive={planActive}
+            daysRemaining={daysRemaining}
+            onSelectPlan={handleSelectPlan}
+            onNavigatePublic={navigatePublic}
+          />
+        )}
+
         {activeView === 'settings' && (
           <SettingsView
             profile={profile}
             projects={projects}
             entries={entries}
+            subscription={subscription}
+            planActive={planActive}
+            daysRemaining={daysRemaining}
             onSaveSettings={updateSettings}
             onResetDebt={() => setFocusDebtExact(0)}
             onSelectPlan={handleSelectPlan}

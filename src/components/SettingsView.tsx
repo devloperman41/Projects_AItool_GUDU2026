@@ -5,15 +5,18 @@ import { CURRENCIES } from '../lib/validation';
 import { formatMinutes } from '../lib/format';
 import type { ProfileSettingsInput } from '../contexts/AuthContext';
 import type { PlanId } from '../lib/plans';
-import type { CurrencyCode, Project, PublicPage, TimeEntry, UserProfile } from '../lib/types';
+import type { CurrencyCode, Project, PublicPage, SubscriptionRecord, TimeEntry, UserProfile } from '../lib/types';
 
 interface SettingsViewProps {
   profile: UserProfile;
   projects: Project[];
   entries: TimeEntry[];
+  subscription: SubscriptionRecord | null;
+  planActive: boolean;
+  daysRemaining: number;
   onSaveSettings: (input: ProfileSettingsInput) => Promise<void>;
   onResetDebt: () => Promise<void>;
-  onSelectPlan: (planId: PlanId) => void;
+  onSelectPlan: (planId: PlanId, customAmountInr?: number) => void;
   onNavigatePublic: (page: PublicPage) => void;
   onSignOut: () => void;
 }
@@ -22,6 +25,9 @@ export function SettingsView({
   profile,
   projects,
   entries,
+  subscription,
+  planActive,
+  daysRemaining,
   onSaveSettings,
   onResetDebt,
   onSelectPlan,
@@ -233,23 +239,53 @@ export function SettingsView({
           <div>
             <h3 className="text-sm font-semibold text-[#14161D]">Plan &amp; billing</h3>
             <p className="text-xs text-[#6E7485] mt-0.5">
-              Choose Starter (₹50/mo) or Pro (₹99/mo) with secure Razorpay checkout via UPI, cards, or netbanking.
+              {planActive && subscription
+                ? `Taskora ${subscription.planId === 'pro' ? 'Pro' : 'Starter'} · ${daysRemaining} days left (until ${format(subscription.paidUntilMs, 'd MMM yyyy')}).`
+                : 'Choose Starter (₹50 / 30d), Pro (₹99 / 30d), or add 15 / 30 more days anytime.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectPlan('extend15')}
+              className="px-3 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              ₹29 · 15d
+            </button>
             <button
               type="button"
               onClick={() => onSelectPlan('starter')}
-              className="px-3.5 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="px-3 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              Starter ₹50
+              ₹50 · 30d
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPlan('tier59')}
+              className="px-3 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              ₹59 · 35d
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPlan('tier69')}
+              className="px-3 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              ₹69 · 41d
             </button>
             <button
               type="button"
               onClick={() => onSelectPlan('pro')}
-              className="px-3.5 py-2 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="px-3 py-2 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               Pro ₹99
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPlan('custom', 59)}
+              className="px-3 py-2 text-xs font-medium text-[#5B3FF6] bg-[#F2EFFF] hover:bg-[#E7E2FF] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Custom
             </button>
           </div>
         </div>

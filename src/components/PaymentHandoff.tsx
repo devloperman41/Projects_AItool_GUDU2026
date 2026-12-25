@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { format } from 'date-fns';
 import {
   AlertCircle,
   ArrowLeft,
@@ -10,7 +11,16 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Logo } from './Logo';
-import { BILLING_PLANS, getPlanById, type PlanId } from '../lib/plans';
+import {
+  BILLING_PLANS,
+  CUSTOM_AMOUNT_MAX,
+  CUSTOM_AMOUNT_MIN,
+  EXTENSION_PLANS,
+  calculateDaysForCustomAmount,
+  clampCustomAmount,
+  getPlanById,
+  type PlanId,
+} from '../lib/plans';
 import {
   createRazorpayOrder,
   fetchPaymentConfig,
@@ -20,28 +30,57 @@ import {
 } from '../lib/razorpay';
 import type { PublicPage } from '../lib/types';
 
+const DAY_MS = 86_400_000;
+
 type PaymentStatusPage = 'payment-success' | 'payment-pending' | 'payment-failed';
+
+export interface VerifiedPaymentDetails {
+  orderId?: string;
+  paymentId?: string;
+  amountInr?: number;
+  daysAdded?: number;
+}
 
 interface CheckoutHandoffProps {
   planId: PlanId;
+  customAmountInr: number;
   initialName?: string;
   initialEmail?: string;
-  onChangePlan: (planId: PlanId) => void;
+  paidUntilMs?: number;
+  onChangePlan: (planId: PlanId, customAmountInr?: number) => void;
   onNavigate: (page: PublicPage) => void;
-  onPaymentResult: (status: PaymentStatusPage, planId: PlanId, paymentRef?: string) => void;
+  onPaymentResult: (
+    status: PaymentStatusPage,
+    planId: PlanId,
+    paymentRef?: string,
+    details?: VerifiedPaymentDetails,
+  ) => void;
   onOpenWorkspace: () => void;
 }
 
 export function CheckoutHandoff({
   planId,
+  customAmountInr,
   initialName = '',
   initialEmail = '',
+  paidUntilMs,
   onChangePlan,
   onNavigate,
   onPaymentResult,
   onOpenWorkspace,
 }: CheckoutHandoffProps) {
-  const plan = getPlanById(planId);
+  const [customInput, setCustomInput] = useState(String(clampCustomAmount(customAmountInr)));
+  const parsedCustom = Number(customInput);
+  const customValid =
+    Number.isFinite(parsedCustom) &&
+    Number.isInteger(parsedCustom) &&
+    parsedCustom >= CUSTOM_AMOUNT_MIN &&
+    parsedCustom <= CUSTOM_AMOUNT_MAX;
+  const effectiveCustomAmount = customValid ? parsedCustom : clampCustomAmount(customAmountInr);
+  const customDays = calculateDaysForCustomAmount(effectiveCustomAmount);
+  const plan = getPlanById(planId, effectiveCustomAmount);
+  const baseExpiryMs = paidUntilMs && paidUntilMs > Date.now() ? paidUntilMs : Date.now();
+  const projectedExpiryLabel = format(baseExpiryMs + plan.days * DAY_MS, 'd MMM yyyy');
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
   const [acceptedPolicies, setAcceptedPolicies] = useState(false);
@@ -82,12 +121,18 @@ export function CheckoutHandoff({
       return;
     }
 
+    if (plan.id === 'custom' && !customValid) {
+      setError(`Please enter a whole rupee amount between ₹${CUSTOM_AMOUNT_MIN} and ₹${CUSTOM_AMOUNT_MAX}.`);
+      return;
+    }
+
     setBusyState('starting');
     try {
       const orderRes = await createRazorpayOrder({
         planId: plan.id,
         name: trimmedName,
         email: trimmedEmail,
+        customAmountInr: plan.id === 'custom' ? effectiveCustomAmount : undefined,
       });
 
       if (!orderRes.ok) {
@@ -146,12 +191,22 @@ export function CheckoutHandoff({
                     'payment-success',
                     verified.planId ?? orderRes.data.plan.id,
                     verified.paymentId ?? response.razorpay_payment_id,
+                    {
+                      orderId: verified.orderId ?? response.razorpay_order_id,
+                      paymentId: verified.paymentId ?? response.razorpay_payment_id,
+                      amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
+                      daysAdded: verified.daysAdded ?? orderRes.data.plan.days,
+                    },
                   );
                 } else if (verified.status === 'pending') {
                   onPaymentResult(
                     'payment-pending',
                     verified.planId ?? orderRes.data.plan.id,
                     verified.paymentId ?? response.razorpay_payment_id,
+                    {
+                      orderId: verified.orderId ?? response.razorpay_order_id,
+                      paymentId: verified.paymentId ?? response.razorpay_payment_id,
+                    },
                   );
                 } else {
                   onPaymentResult(
@@ -235,39 +290,129 @@ export function CheckoutHandoff({
               </p>
             </div>
 
-            {/* Plan Switcher */}
-            <div>
-              <span className="block text-xs font-medium text-[#525766] mb-2">Selected plan</span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {BILLING_PLANS.map((item) => {
-                  const active = item.id === plan.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={busyState !== 'idle'}
-                      onClick={() => {
-                        onChangePlan(item.id);
-                        setGatewayPendingNotice(false);
-                        setError('');
-                      }}
-                      className={`text-left p-4 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
-                        active
-                          ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
-                          : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-[#14161D]">{item.name}</span>
-                        <span className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
+            {/* Plan & Extension Switcher */}
+            <div className="space-y-4">
+              <div>
+                <span className="block text-xs font-medium text-[#525766] mb-2">30-day plans</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {BILLING_PLANS.map((item) => {
+                    const active = item.id === plan.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={busyState !== 'idle'}
+                        onClick={() => {
+                          onChangePlan(item.id);
+                          setGatewayPendingNotice(false);
+                          setError('');
+                        }}
+                        className={`text-left p-4 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                          active
+                            ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
+                            : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-[#14161D]">{item.name}</span>
+                          <span className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
+                            ₹{item.priceInr}
+                            <span className="font-sans text-xs font-normal text-[#6E7485]">/30d</span>
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#6E7485] mt-1">{item.tagline}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-[#525766] mb-2">Add more days anytime</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {EXTENSION_PLANS.map((item) => {
+                    const active = item.id === plan.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={busyState !== 'idle'}
+                        onClick={() => {
+                          onChangePlan(item.id);
+                          setGatewayPendingNotice(false);
+                          setError('');
+                        }}
+                        className={`text-left p-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                          active
+                            ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
+                            : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                        }`}
+                      >
+                        <div className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
                           ₹{item.priceInr}
-                          <span className="font-sans text-xs font-normal text-[#6E7485]">/mo</span>
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#6E7485] mt-1">{item.tagline}</p>
-                    </button>
-                  );
-                })}
+                        </div>
+                        <p className="text-[11px] text-[#525766] mt-0.5">+{item.days} days</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Amount Option with Live Days Display */}
+              <div
+                onClick={() => {
+                  if (plan.id !== 'custom' && busyState === 'idle') {
+                    onChangePlan('custom', effectiveCustomAmount);
+                  }
+                }}
+                className={`p-4 rounded-xl border transition-colors ${
+                  plan.id === 'custom'
+                    ? 'border-[#5B3FF6] bg-[#F2EFFF]/40'
+                    : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[#14161D]">Custom amount</p>
+                    <p className="text-xs text-[#6E7485]">
+                      Enter ₹{CUSTOM_AMOUNT_MIN}–₹{CUSTOM_AMOUNT_MAX.toLocaleString('en-IN')} · ₹50 = 30 days
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#6E7485]">₹</span>
+                      <input
+                        aria-label="Custom amount in INR"
+                        type="number"
+                        min={CUSTOM_AMOUNT_MIN}
+                        max={CUSTOM_AMOUNT_MAX}
+                        step={1}
+                        disabled={busyState !== 'idle'}
+                        value={customInput}
+                        onFocus={() => onChangePlan('custom', effectiveCustomAmount)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setCustomInput(raw);
+                          setGatewayPendingNotice(false);
+                          setError('');
+                          const num = Number(raw);
+                          if (Number.isInteger(num) && num >= CUSTOM_AMOUNT_MIN && num <= CUSTOM_AMOUNT_MAX) {
+                            onChangePlan('custom', num);
+                          } else {
+                            onChangePlan('custom');
+                          }
+                        }}
+                        className="w-28 pl-7 pr-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
+                      />
+                    </div>
+                    <div className="text-right min-w-[76px]">
+                      <p className="font-mono tabular-nums text-sm font-semibold text-[#15803D]">
+                        +{customDays}d
+                      </p>
+                      <p className="text-[11px] text-[#6E7485]">added</p>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -437,8 +582,14 @@ export function CheckoutHandoff({
 
             <div className="space-y-2.5 text-sm border-y border-[#E6E7EE] py-5">
               <div className="flex items-center justify-between text-[#525766]">
-                <span>Billing cycle</span>
-                <span className="text-[#14161D]">Monthly (cancel anytime)</span>
+                <span>Duration</span>
+                <span className="text-[#14161D]">
+                  {plan.isExtension ? `Adds ${plan.days} more days` : `${plan.days} days`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[#525766]">
+                <span>Access valid until</span>
+                <span className="text-[#14161D] font-medium">{projectedExpiryLabel}</span>
               </div>
               <div className="flex items-center justify-between text-[#525766]">
                 <span>Delivery</span>
@@ -520,19 +671,25 @@ export function CheckoutHandoff({
 interface PaymentStatusHandoffProps {
   status: 'payment-success' | 'payment-pending' | 'payment-failed';
   planId: PlanId;
+  customAmountInr?: number;
   paymentRef?: string;
+  paidUntilMs?: number;
   onNavigate: (page: PublicPage) => void;
+  onExtendPlan: (planId: PlanId, customAmountInr?: number) => void;
   onOpenWorkspace: () => void;
 }
 
 export function PaymentStatusHandoff({
   status,
   planId,
+  customAmountInr,
   paymentRef,
+  paidUntilMs,
   onNavigate,
+  onExtendPlan,
   onOpenWorkspace,
 }: PaymentStatusHandoffProps) {
-  const plan = getPlanById(planId);
+  const plan = getPlanById(planId, customAmountInr);
 
   return (
     <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
@@ -619,13 +776,21 @@ export function PaymentStatusHandoff({
               <span className="text-[#14161D] font-medium">Taskora (taskora.in)</span>
             </div>
             <div className="flex items-center justify-between text-[#525766]">
-              <span>Plan</span>
-              <span className="text-[#14161D] font-medium">{plan.name} · Monthly</span>
+              <span>Option</span>
+              <span className="text-[#14161D] font-medium">
+                {plan.name} · {plan.days} days
+              </span>
             </div>
             <div className="flex items-center justify-between text-[#525766]">
               <span>Amount</span>
               <span className="font-mono tabular-nums text-[#14161D] font-semibold">₹{plan.priceInr}.00</span>
             </div>
+            {paidUntilMs && status === 'payment-success' && (
+              <div className="flex items-center justify-between text-[#525766]">
+                <span>Valid until</span>
+                <span className="text-[#15803D] font-medium">{format(paidUntilMs, 'd MMM yyyy')}</span>
+              </div>
+            )}
             {paymentRef && (
               <div className="flex items-center justify-between text-[#525766]">
                 <span>Payment reference</span>
@@ -637,6 +802,54 @@ export function PaymentStatusHandoff({
               <span className="text-[#14161D]">Instant online access</span>
             </div>
           </div>
+
+          {status === 'payment-success' && (
+            <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[#14161D]">Need more time?</p>
+                <p className="text-xs text-[#6E7485] mt-0.5">
+                  Add extra days anytime — they stack directly onto your current expiry date.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onExtendPlan('extend15')}
+                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
+                >
+                  ₹29 · +15 days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onExtendPlan('extend30')}
+                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
+                >
+                  ₹50 · +30 days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onExtendPlan('tier59')}
+                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
+                >
+                  ₹59 · +35 days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onExtendPlan('tier69')}
+                  className="py-2 px-3 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer"
+                >
+                  ₹69 · +41 days
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onExtendPlan('custom', customAmountInr ?? 59)}
+                className="w-full py-2 px-3 text-xs font-medium text-[#5B3FF6] bg-white border border-[#D8D0FF] hover:border-[#5B3FF6] rounded-lg transition-colors cursor-pointer"
+              >
+                Choose a custom amount (shows exact days)
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-3">
             {status === 'payment-failed' ? (

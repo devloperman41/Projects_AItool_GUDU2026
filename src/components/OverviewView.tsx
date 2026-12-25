@@ -3,14 +3,19 @@ import { format, startOfDay, subDays } from 'date-fns';
 import { ArrowRight, Minus, Play, Plus } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatCurrency, formatDuration, formatMinutes } from '../lib/format';
-import type { AppView, Project, TimeEntry, UserProfile } from '../lib/types';
+import type { PlanId } from '../lib/plans';
+import type { AppView, Project, SubscriptionRecord, TimeEntry, UserProfile } from '../lib/types';
 
 interface OverviewViewProps {
   profile: UserProfile;
   projects: Project[];
   entries: TimeEntry[];
+  subscription: SubscriptionRecord | null;
+  planActive: boolean;
+  daysRemaining: number;
   loading: boolean;
   onSelectView: (view: AppView) => void;
+  onSelectPlan: (planId: PlanId, customAmountInr?: number) => void;
   onStartDebtRepay: (minutes: number) => Promise<void>;
   onAdjustDebt: (deltaMinutes: number, countAsRepaid?: boolean) => Promise<void>;
 }
@@ -19,8 +24,12 @@ export function OverviewView({
   profile,
   projects,
   entries,
+  subscription,
+  planActive,
+  daysRemaining,
   loading,
   onSelectView,
+  onSelectPlan,
   onStartDebtRepay,
   onAdjustDebt,
 }: OverviewViewProps) {
@@ -126,6 +135,101 @@ export function OverviewView({
           Start focus session
         </button>
       </div>
+
+      {/* Membership & Quick Payment / Add Days Strip */}
+      <section className="bg-white border border-[#E6E7EE] rounded-2xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          {planActive && subscription ? (
+            <p className="text-sm text-[#14161D]">
+              <strong>Taskora {subscription.planId === 'pro' ? 'Pro' : 'Starter'}</strong>{' '}
+              <span className="text-[#15803D] font-medium">· {daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left</span>{' '}
+              <span className="text-[#6E7485]">
+                (valid until {format(subscription.paidUntilMs, 'd MMM yyyy')})
+              </span>
+            </p>
+          ) : (
+            <p className="text-sm text-[#14161D]">
+              <strong>Activate your Taskora plan</strong>{' '}
+              <span className="text-[#6E7485]">
+                · Pay via UPI, cards, or netbanking on Razorpay
+              </span>
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {planActive ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('extend15')}
+                className="px-3 py-1.5 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹29 · +15d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('tier59')}
+                className="px-3 py-1.5 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹59 · +35d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('tier69')}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹69 · +41d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectView('billing')}
+                className="px-2.5 py-1.5 text-xs font-medium text-[#525766] hover:text-[#14161D] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Custom
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('starter')}
+                className="px-3 py-1.5 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹50 · 30d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('tier59')}
+                className="px-3 py-1.5 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹59 · 35d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('tier69')}
+                className="px-3 py-1.5 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                ₹69 · 41d
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('pro')}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Pro · ₹99
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectView('billing')}
+                className="px-2.5 py-1.5 text-xs font-medium text-[#525766] hover:text-[#14161D] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Custom
+              </button>
+            </>
+          )}
+        </div>
+      </section>
 
       {/* Focus Debt Hero Card */}
       <section className="bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-8">

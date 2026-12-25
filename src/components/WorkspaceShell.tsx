@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   BarChart3,
   Clock,
+  CreditCard,
   FolderKanban,
   History,
   LayoutDashboard,
@@ -21,6 +22,8 @@ interface WorkspaceShellProps {
   profile: UserProfile;
   timerStatus: TimerStatus;
   timerDisplaySeconds: number;
+  planActive: boolean;
+  daysRemaining: number;
   onSignOut: () => void;
   children: ReactNode;
 }
@@ -31,6 +34,7 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof LayoutDashboard }[] 
   { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'history', label: 'Time History', icon: History },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'billing', label: 'Billing & Plans', icon: CreditCard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -40,6 +44,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   projects: 'Projects & Earnings',
   history: 'Time History',
   analytics: 'Analytics',
+  billing: 'Billing & Plans',
   settings: 'Settings',
 };
 
@@ -50,6 +55,8 @@ export function WorkspaceShell({
   profile,
   timerStatus,
   timerDisplaySeconds,
+  planActive,
+  daysRemaining,
   onSignOut,
   children,
 }: WorkspaceShellProps) {
@@ -109,6 +116,15 @@ export function WorkspaceShell({
               {item.id === 'timer' && timerStatus === 'running' && (
                 <span className="font-mono tabular-nums text-xs text-[#5B3FF6]">
                   {formatClock(timerDisplaySeconds)}
+                </span>
+              )}
+              {item.id === 'billing' && (
+                <span
+                  className={`font-mono tabular-nums text-[11px] font-medium ${
+                    planActive ? 'text-[#15803D]' : 'text-[#5B3FF6]'
+                  }`}
+                >
+                  {planActive ? `${daysRemaining}d left` : 'Pay'}
                 </span>
               )}
             </button>
@@ -196,6 +212,16 @@ export function WorkspaceShell({
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span className="font-mono tabular-nums">{formatClock(timerDisplaySeconds)}</span>
+              </button>
+            )}
+            {activeView !== 'billing' && (
+              <button
+                type="button"
+                onClick={() => onSelectView('billing')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5B3FF6] bg-[#F2EFFF] hover:bg-[#E7E2FF] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                {planActive ? `Add days (${daysRemaining}d left)` : 'Plans & Pay'}
               </button>
             )}
             <button

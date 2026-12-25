@@ -14,6 +14,7 @@ export type AppView =
   | 'projects'
   | 'history'
   | 'analytics'
+  | 'billing'
   | 'settings';
 
 export type PublicPage =
@@ -89,6 +90,19 @@ export interface TimerState {
   endAtMs: number;
   sessionTitle: string;
   projectId: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface SubscriptionRecord {
+  userId: string;
+  planId: 'starter' | 'pro';
+  status: 'active';
+  paidUntilMs: number;
+  totalDaysPurchased: number;
+  lastPaymentId: string;
+  lastOrderId: string;
+  lastAmountInr: number;
+  lastAddedDays: number;
   updatedAt?: Timestamp | null;
 }
 

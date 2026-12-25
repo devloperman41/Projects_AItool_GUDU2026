@@ -70,6 +70,7 @@ export interface CreateOrderResponse {
     id: PlanId;
     name: string;
     priceInr: number;
+    days: number;
     description: string;
   };
 }
@@ -81,6 +82,7 @@ export interface VerifyPaymentResponse {
   orderId?: string;
   planId?: PlanId;
   amountInr?: number;
+  daysAdded?: number;
   error?: string;
 }
 
@@ -129,6 +131,7 @@ export async function createRazorpayOrder(input: {
   planId: PlanId;
   name: string;
   email: string;
+  customAmountInr?: number;
 }): Promise<{ ok: true; data: CreateOrderResponse } | { ok: false; code?: string; error: string }> {
   const res = await fetch('/api/payments/create-order', {
     method: 'POST',

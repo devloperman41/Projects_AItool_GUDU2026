@@ -2,13 +2,21 @@ import { useState } from 'react';
 import { ArrowRight, Check } from 'lucide-react';
 import { Logo } from './Logo';
 import { formatCurrency } from '../lib/format';
-import { BILLING_PLANS, type PlanId } from '../lib/plans';
+import {
+  BILLING_PLANS,
+  CUSTOM_AMOUNT_MAX,
+  CUSTOM_AMOUNT_MIN,
+  EXTENSION_PLANS,
+  calculateDaysForCustomAmount,
+  clampCustomAmount,
+  type PlanId,
+} from '../lib/plans';
 import type { PublicPage } from '../lib/types';
 
 interface LandingPageProps {
   onOpenAuth: (mode?: 'signin' | 'signup') => void;
   onNavigate: (page: PublicPage) => void;
-  onSelectPlan: (planId: PlanId) => void;
+  onSelectPlan: (planId: PlanId, customAmountInr?: number) => void;
   isAuthenticated: boolean;
 }
 
@@ -22,6 +30,15 @@ export function LandingPage({
   const [previewRate, setPreviewRate] = useState(1800);
   const [plannedBlocks, setPlannedBlocks] = useState(6);
   const [completedBlocks, setCompletedBlocks] = useState(5);
+  const [customAmt, setCustomAmt] = useState('59');
+  const parsedCustom = Number(customAmt);
+  const customValid =
+    Number.isFinite(parsedCustom) &&
+    Number.isInteger(parsedCustom) &&
+    parsedCustom >= CUSTOM_AMOUNT_MIN &&
+    parsedCustom <= CUSTOM_AMOUNT_MAX;
+  const safeCustom = clampCustomAmount(parsedCustom);
+  const customDays = calculateDaysForCustomAmount(safeCustom);
 
   const focusMinutesDone = completedBlocks * 45;
   const focusMinutesMissed = Math.max(0, plannedBlocks - completedBlocks) * 45;
@@ -352,6 +369,72 @@ export function LandingPage({
                   </button>
                 </div>
               ))}
+            </div>
+
+            {/* Flexible Packs (₹29 / ₹50 / ₹59 / ₹69) & Custom Amount */}
+            <div className="mt-10 max-w-4xl bg-[#F8F8FA] border border-[#E6E7EE] rounded-2xl p-6 sm:p-7 space-y-5">
+              <div>
+                <h3 className="text-base font-semibold text-[#14161D]">
+                  Flexible top-ups &amp; custom amount
+                </h3>
+                <p className="text-xs text-[#6E7485] mt-1">
+                  Pick a quick pack or enter any amount from ₹{CUSTOM_AMOUNT_MIN} to ₹{CUSTOM_AMOUNT_MAX.toLocaleString('en-IN')} to see how many days you get (₹50 = 30 days).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {EXTENSION_PLANS.map((pack) => (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    onClick={() => onSelectPlan(pack.id)}
+                    className="text-left p-4 bg-white border border-[#E6E7EE] hover:border-[#5B3FF6] rounded-xl transition-colors cursor-pointer"
+                  >
+                    <p className="font-mono tabular-nums text-xl font-semibold text-[#14161D]">
+                      ₹{pack.priceInr}
+                    </p>
+                    <p className="text-xs text-[#525766] mt-0.5">{pack.days} days</p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-4 border-t border-[#E6E7EE] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="flex items-end gap-4">
+                  <div>
+                    <label htmlFor="landing-custom-amount" className="block text-xs font-medium text-[#525766] mb-1.5">
+                      Custom amount (INR)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#6E7485]">₹</span>
+                      <input
+                        id="landing-custom-amount"
+                        type="number"
+                        min={CUSTOM_AMOUNT_MIN}
+                        max={CUSTOM_AMOUNT_MAX}
+                        step={1}
+                        value={customAmt}
+                        onChange={(e) => setCustomAmt(e.target.value)}
+                        className="w-36 pl-7 pr-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#6E7485]">Access included</p>
+                    <p className="font-mono tabular-nums text-xl font-semibold text-[#15803D]">
+                      {customDays} {customDays === 1 ? 'day' : 'days'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!customValid}
+                  onClick={() => onSelectPlan('custom', parsedCustom)}
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-[#14161D] hover:bg-[#262936] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  Pay ₹{safeCustom} for {customDays} days
+                </button>
+              </div>
             </div>
 
             <p className="text-xs text-[#6E7485] mt-8">

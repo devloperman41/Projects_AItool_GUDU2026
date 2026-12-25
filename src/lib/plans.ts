@@ -1,14 +1,32 @@
-export type PlanId = 'starter' | 'pro';
+export type BasePlanId = 'starter' | 'pro';
+export type ExtensionPlanId = 'extend15' | 'extend30' | 'tier59' | 'tier69' | 'custom';
+export type PlanId = BasePlanId | ExtensionPlanId;
+
+export const CUSTOM_AMOUNT_MIN = 10;
+export const CUSTOM_AMOUNT_MAX = 10000;
+
+export function calculateDaysForCustomAmount(amountInr: number): number {
+  const safe = Number.isFinite(amountInr) ? Math.round(amountInr) : CUSTOM_AMOUNT_MIN;
+  const clamped = Math.min(CUSTOM_AMOUNT_MAX, Math.max(CUSTOM_AMOUNT_MIN, safe));
+  return Math.max(1, Math.round((clamped * 30) / 50));
+}
+
+export function clampCustomAmount(amountInr: number): number {
+  if (!Number.isFinite(amountInr)) return 59;
+  return Math.min(CUSTOM_AMOUNT_MAX, Math.max(CUSTOM_AMOUNT_MIN, Math.round(amountInr)));
+}
 
 export interface BillingPlan {
   id: PlanId;
   name: string;
   tagline: string;
   priceInr: number;
+  days: number;
   intervalLabel: string;
   summary: string;
   features: string[];
   highlighted?: boolean;
+  isExtension?: boolean;
 }
 
 export const BILLING_PLANS: BillingPlan[] = [
@@ -17,14 +35,15 @@ export const BILLING_PLANS: BillingPlan[] = [
     name: 'Starter',
     tagline: 'For solo freelancers starting out',
     priceInr: 50,
-    intervalLabel: 'per month',
+    days: 30,
+    intervalLabel: 'for 30 days',
     summary: 'Everything an independent worker needs to focus deeply, track hours, and bill accurately in INR.',
     features: [
       'Focus & break timer that stays accurate after refreshes',
       'Focus Debt ledger to finish every planned block',
       'Client projects with hourly rate & billable calculator',
       'Editable time history, filters & spreadsheet export',
-      'Instant digital access after payment confirmation',
+      'Instant digital access for 30 days after payment',
     ],
   },
   {
@@ -32,7 +51,8 @@ export const BILLING_PLANS: BillingPlan[] = [
     name: 'Pro',
     tagline: 'For active consultants & studios',
     priceInr: 99,
-    intervalLabel: 'per month',
+    days: 30,
+    intervalLabel: 'for 30 days',
     summary: 'Full productivity and earnings workspace with extended insights and priority email support.',
     features: [
       'Everything in Starter synced across your devices',
@@ -45,6 +65,117 @@ export const BILLING_PLANS: BillingPlan[] = [
   },
 ];
 
-export function getPlanById(id: PlanId | string | null | undefined): BillingPlan {
-  return BILLING_PLANS.find((p) => p.id === id) ?? BILLING_PLANS[1];
+export const EXTENSION_PLANS: BillingPlan[] = [
+  {
+    id: 'extend15',
+    name: '+15 more days',
+    tagline: 'Quick top-up extension',
+    priceInr: 29,
+    days: 15,
+    intervalLabel: 'adds 15 days',
+    summary: 'Adds 15 extra days right on top of your current expiry date so your workspace stays uninterrupted.',
+    features: [
+      'Stacks directly onto your remaining days',
+      'Keeps all projects, time logs, and settings intact',
+      'Instant activation after payment confirmation',
+    ],
+    isExtension: true,
+  },
+  {
+    id: 'extend30',
+    name: '+30 more days',
+    tagline: 'Standard month extension',
+    priceInr: 50,
+    days: 30,
+    intervalLabel: 'adds 30 days',
+    summary: 'Adds a full 30 extra days right on top of your current expiry date with one simple payment.',
+    features: [
+      'Stacks directly onto your remaining days',
+      'Matches the Starter daily rate',
+      'Instant activation after payment confirmation',
+    ],
+    isExtension: true,
+  },
+  {
+    id: 'tier59',
+    name: '+35 more days',
+    tagline: 'Value ₹59 pack',
+    priceInr: 59,
+    days: 35,
+    intervalLabel: 'adds 35 days',
+    summary: 'Adds 35 extra days right on top of your current expiry date for ₹59.',
+    features: [
+      'Stacks directly onto your remaining days',
+      'Over five full weeks of uninterrupted access',
+      'Instant activation after payment confirmation',
+    ],
+    isExtension: true,
+  },
+  {
+    id: 'tier69',
+    name: '+41 more days',
+    tagline: 'Extended ₹69 pack',
+    priceInr: 69,
+    days: 41,
+    intervalLabel: 'adds 41 days',
+    summary: 'Adds 41 extra days right on top of your current expiry date for ₹69.',
+    features: [
+      'Stacks directly onto your remaining days',
+      'Nearly six full weeks of access in one payment',
+      'Instant activation after payment confirmation',
+    ],
+    highlighted: true,
+    isExtension: true,
+  },
+];
+
+export const CUSTOM_PLAN_META: BillingPlan = {
+  id: 'custom',
+  name: 'Custom amount',
+  tagline: 'Choose any amount from ₹10 to ₹10,000',
+  priceInr: 59,
+  days: calculateDaysForCustomAmount(59),
+  intervalLabel: 'custom days',
+  summary: 'Pick your exact INR amount and we calculate your days automatically (₹50 = 30 days).',
+  features: [
+    'Instant calculation of days for any amount',
+    'Stacks directly onto your current expiry date',
+    'Single secure Razorpay payment',
+  ],
+  isExtension: true,
+};
+
+export const ALL_CHECKOUT_OPTIONS: BillingPlan[] = [
+  ...BILLING_PLANS,
+  ...EXTENSION_PLANS,
+  CUSTOM_PLAN_META,
+];
+
+export function isExtensionPlan(id: PlanId | string | null | undefined): id is ExtensionPlanId {
+  return (
+    id === 'extend15' ||
+    id === 'extend30' ||
+    id === 'tier59' ||
+    id === 'tier69' ||
+    id === 'custom'
+  );
+}
+
+export function getPlanById(
+  id: PlanId | string | null | undefined,
+  customAmountInr?: number,
+): BillingPlan {
+  if (id === 'custom') {
+    const amount = clampCustomAmount(customAmountInr ?? CUSTOM_PLAN_META.priceInr);
+    const days = calculateDaysForCustomAmount(amount);
+    return {
+      ...CUSTOM_PLAN_META,
+      name: `Custom (₹${amount})`,
+      priceInr: amount,
+      days,
+      intervalLabel: `adds ${days} ${days === 1 ? 'day' : 'days'}`,
+      summary: `Adds ${days} ${days === 1 ? 'day' : 'days'} right on top of your current expiry date for ₹${amount}.`,
+    };
+  }
+  return ALL_CHECKOUT_OPTIONS.find((p) => p.id === id) ?? BILLING_PLANS[1];
 }

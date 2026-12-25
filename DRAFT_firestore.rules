@@ -214,6 +214,43 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidSubscription(data, uid) {
+      return data.keys().hasAll([
+        'userId',
+        'planId',
+        'status',
+        'paidUntilMs',
+        'totalDaysPurchased',
+        'lastPaymentId',
+        'lastOrderId',
+        'lastAmountInr',
+        'lastAddedDays',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'planId',
+        'status',
+        'paidUntilMs',
+        'totalDaysPurchased',
+        'lastPaymentId',
+        'lastOrderId',
+        'lastAmountInr',
+        'lastAddedDays',
+        'updatedAt'
+      ]) &&
+      data.userId is string && isValidId(data.userId) && data.userId == uid && data.userId == request.auth.uid &&
+      data.planId is string && data.planId in ['starter', 'pro'] &&
+      data.status is string && data.status in ['active'] &&
+      data.paidUntilMs is number && data.paidUntilMs >= 1577836800000 &&
+      data.totalDaysPurchased is number && data.totalDaysPurchased >= 1 && data.totalDaysPurchased <= 36500 &&
+      data.lastPaymentId is string && data.lastPaymentId.matches('^pay_[A-Za-z0-9]{6,32}$') &&
+      data.lastOrderId is string && data.lastOrderId.matches('^order_[A-Za-z0-9]{6,32}$') &&
+      data.lastAmountInr is number && data.lastAmountInr >= 10 && data.lastAmountInr <= 10000 &&
+      data.lastAddedDays is number && data.lastAddedDays >= 1 && data.lastAddedDays <= 6000 &&
+      data.updatedAt is timestamp;
+    }
+
     function ownsProject(projectId) {
       return exists(/databases/$(database)/documents/projects/$(projectId)) &&
         get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
@@ -366,6 +403,41 @@ service cloud.firestore {
             'endAtMs',
             'sessionTitle',
             'projectId',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Paid plan expiry and latest Razorpay payment reference
+    match /subscriptions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidSubscription(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidSubscription(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().lastPaymentId != existing().lastPaymentId &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Record verified renewal or +15/+30 day extension
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'planId',
+            'status',
+            'paidUntilMs',
+            'totalDaysPurchased',
+            'lastPaymentId',
+            'lastOrderId',
+            'lastAmountInr',
+            'lastAddedDays',
             'updatedAt'
           ])
         );
