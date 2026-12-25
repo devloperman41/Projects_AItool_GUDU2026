@@ -426,7 +426,7 @@ export function HistoryView({
                 maxLength={140}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. API integration & testing"
+                placeholder="e.g. Client website redesign"
                 className="w-full px-3.5 py-2 text-sm border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none"
               />
             </div>

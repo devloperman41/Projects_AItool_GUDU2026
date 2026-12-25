@@ -44,8 +44,8 @@ export function AuthView({ initialMode = 'signin', onBack, onNavigate }: AuthVie
           </div>
           <h1 className="text-xl font-bold text-[#14161D] mb-2">Verify your email to continue</h1>
           <p className="text-sm text-[#525766] leading-relaxed mb-5">
-            We sent a verification link to <strong>{user.email}</strong>. Firestore security rules require a verified
-            email address before loading or saving your projects and time entries.
+            We sent a verification link to <strong>{user.email}</strong>. Please confirm your email address before
+            opening your workspace and saving your projects and time entries.
           </p>
 
           {error && (
@@ -168,6 +168,41 @@ export function AuthView({ initialMode = 'signin', onBack, onNavigate }: AuthVie
           <Logo size="md" />
         </div>
 
+        {mode !== 'reset' && (
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F2F2F6] rounded-lg mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setNotice('');
+                setMode('signin');
+              }}
+              className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                mode === 'signin'
+                  ? 'bg-white text-[#14161D] shadow-sm'
+                  : 'text-[#525766] hover:text-[#14161D]'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setNotice('');
+                setMode('signup');
+              }}
+              className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                mode === 'signup'
+                  ? 'bg-white text-[#14161D] shadow-sm'
+                  : 'text-[#525766] hover:text-[#14161D]'
+              }`}
+            >
+              Sign up
+            </button>
+          </div>
+        )}
+
         <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-1.5">
           {mode === 'signin'
             ? 'Sign in to Taskora'
@@ -179,7 +214,7 @@ export function AuthView({ initialMode = 'signin', onBack, onNavigate }: AuthVie
           {mode === 'signin'
             ? 'Pick up your active timer, projects, and Focus Debt ledger.'
             : mode === 'signup'
-              ? 'Start free with INR billing defaults and private Firestore sync.'
+              ? 'Get started with INR billing defaults and private cloud sync.'
               : 'Enter the email address linked to your Taskora account.'}
         </p>
 

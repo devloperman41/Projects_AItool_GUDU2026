@@ -21,7 +21,13 @@ export type PublicPage =
   | 'auth'
   | 'terms'
   | 'privacy'
-  | 'refunds';
+  | 'refunds'
+  | 'delivery'
+  | 'contact'
+  | 'checkout'
+  | 'payment-success'
+  | 'payment-pending'
+  | 'payment-failed';
 
 export interface UserProfile {
   userId: string;

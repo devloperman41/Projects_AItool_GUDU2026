@@ -66,7 +66,7 @@ export function getFriendlyAuthError(err: unknown): string {
     case 'auth/popup-blocked':
       return 'Your browser blocked the sign-in popup. Please allow popups for this site and try again.';
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not enabled yet in Firebase Console (project taskora-6f849 → Authentication → Sign-in method). You can continue with Google Sign-In or enable Email/Password there.';
+      return 'Email sign-in is temporarily unavailable right now. Please continue with Google Sign-In or email support@taskora.in.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -83,6 +83,19 @@ export function getFriendlyAuthError(err: unknown): string {
       return 'Network error while contacting authentication services. Check your connection.';
     default:
       return err instanceof Error ? err.message : 'Unable to complete authentication. Please try again.';
+  }
+}
+
+export async function ensureFreshAuthToken(force = false): Promise<void> {
+  const current = auth.currentUser;
+  if (!current) return;
+  if (force) {
+    await current.getIdToken(true);
+    return;
+  }
+  const tokenResult = await current.getIdTokenResult();
+  if (current.emailVerified && !tokenResult.claims.email_verified) {
+    await current.getIdToken(true);
   }
 }
 

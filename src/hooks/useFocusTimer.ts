@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db, handleFirestoreError } from '../lib/firebase';
+import { auth, db, ensureFreshAuthToken, handleFirestoreError } from '../lib/firebase';
 import { playCompletionChime } from '../lib/sound';
 import { clampNumber, cleanText, LIMITS } from '../lib/validation';
 import { formatClock } from '../lib/format';
@@ -100,7 +100,7 @@ export function useFocusTimer({
 
   const persistRemote = useCallback(
     async (next: LocalTimerSnapshot) => {
-      if (!uid || !verified) return;
+      if (!uid || !verified || !auth.currentUser) return;
       const path = `timerState/${uid}`;
       const payload = {
         userId: uid,
@@ -115,8 +115,19 @@ export function useFocusTimer({
         updatedAt: serverTimestamp(),
       };
       try {
+        await ensureFreshAuthToken();
         await setDoc(doc(db, 'timerState', uid), payload);
       } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+          try {
+            await ensureFreshAuthToken(true);
+            await setDoc(doc(db, 'timerState', uid), payload);
+            return;
+          } catch (retryError) {
+            handleFirestoreError(retryError, OperationType.WRITE, path);
+          }
+        }
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },

@@ -153,7 +153,7 @@ export function TimerView({
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
               <span className="text-xs font-medium text-[#6E7485] mb-2">
                 {timer.status === 'running'
-                  ? 'Running · saved by timestamp'
+                  ? 'Running · stays synced'
                   : timer.status === 'paused'
                     ? 'Paused'
                     : timer.mode === 'focus'

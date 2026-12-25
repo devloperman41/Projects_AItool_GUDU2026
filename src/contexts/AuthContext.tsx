@@ -19,7 +19,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError } from '../lib/firebase';
+import { auth, db, ensureFreshAuthToken, googleProvider, handleFirestoreError } from '../lib/firebase';
 import { clampNumber, cleanText, isValidCurrencyCode, LIMITS } from '../lib/validation';
 import { OperationType, type CurrencyCode, type UserProfile } from '../lib/types';
 
@@ -85,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true);
     const path = `users/${currentUser.uid}`;
     try {
+      await ensureFreshAuthToken();
       const ref = doc(db, 'users', currentUser.uid);
       const snap = await getDoc(ref);
       if (snap.exists()) {
@@ -133,7 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const cleanName = cleanText(name, LIMITS.displayNameMax) || 'Freelancer';
     await firebaseUpdateAuthProfile(cred.user, { displayName: cleanName });
     await sendEmailVerification(cred.user);
-    setUser({ ...cred.user } as User);
+    setUser(cred.user);
   }, []);
 
   const sendResetEmail = useCallback(async (email: string) => {
@@ -150,6 +151,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await reload(auth.currentUser);
     const refreshed = auth.currentUser;
     if (refreshed.emailVerified) {
+      // Force-refresh ID token so Firestore rules see email_verified: true immediately
+      await ensureFreshAuthToken(true);
       setUser(refreshed);
       await loadOrCreateProfile(refreshed);
       return true;

@@ -1,0 +1,709 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
+import { Logo } from './Logo';
+import { BILLING_PLANS, getPlanById, type PlanId } from '../lib/plans';
+import {
+  createRazorpayOrder,
+  fetchPaymentConfig,
+  loadRazorpayScript,
+  openRazorpayCheckout,
+  verifyRazorpayPayment,
+} from '../lib/razorpay';
+import type { PublicPage } from '../lib/types';
+
+type PaymentStatusPage = 'payment-success' | 'payment-pending' | 'payment-failed';
+
+interface CheckoutHandoffProps {
+  planId: PlanId;
+  initialName?: string;
+  initialEmail?: string;
+  onChangePlan: (planId: PlanId) => void;
+  onNavigate: (page: PublicPage) => void;
+  onPaymentResult: (status: PaymentStatusPage, planId: PlanId, paymentRef?: string) => void;
+  onOpenWorkspace: () => void;
+}
+
+export function CheckoutHandoff({
+  planId,
+  initialName = '',
+  initialEmail = '',
+  onChangePlan,
+  onNavigate,
+  onPaymentResult,
+  onOpenWorkspace,
+}: CheckoutHandoffProps) {
+  const plan = getPlanById(planId);
+  const [name, setName] = useState(initialName);
+  const [email, setEmail] = useState(initialEmail);
+  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
+  const [error, setError] = useState('');
+  const [busyState, setBusyState] = useState<'idle' | 'starting' | 'verifying'>('idle');
+  const [gatewayPendingNotice, setGatewayPendingNotice] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPaymentConfig().then((cfg) => {
+      if (active && cfg.configured) {
+        void loadRazorpayScript();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busyState !== 'idle') return;
+    setError('');
+    setGatewayPendingNotice(false);
+
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+    if (!trimmedName) {
+      setError('Please enter your full name for your billing receipt.');
+      return;
+    }
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Please enter a valid email address so we can send your receipt.');
+      return;
+    }
+    if (!acceptedPolicies) {
+      setError('Please review and agree to the Terms, Privacy, Delivery, and Refund policies before continuing.');
+      return;
+    }
+
+    setBusyState('starting');
+    try {
+      const orderRes = await createRazorpayOrder({
+        planId: plan.id,
+        name: trimmedName,
+        email: trimmedEmail,
+      });
+
+      if (!orderRes.ok) {
+        if (orderRes.code === 'GATEWAY_NOT_READY') {
+          setGatewayPendingNotice(true);
+        } else {
+          setError(orderRes.error);
+        }
+        setBusyState('idle');
+        return;
+      }
+
+      const scriptReady = await loadRazorpayScript();
+      if (!scriptReady) {
+        setError('Could not load the secure payment window. Please check your connection and try again.');
+        setBusyState('idle');
+        return;
+      }
+
+      const logoUrl = `${window.location.origin}/assets/aistudio/Designer__1__232bba99.png`;
+      const opened = openRazorpayCheckout(
+        {
+          key: orderRes.data.keyId,
+          amount: orderRes.data.amount,
+          currency: 'INR',
+          name: 'Taskora',
+          description: orderRes.data.plan.description,
+          image: logoUrl,
+          order_id: orderRes.data.orderId,
+          prefill: {
+            name: trimmedName,
+            email: trimmedEmail,
+          },
+          notes: {
+            plan: orderRes.data.plan.id,
+          },
+          theme: {
+            color: '#5B3FF6',
+          },
+          modal: {
+            ondismiss: () => {
+              setBusyState((current) => (current === 'starting' ? 'idle' : current));
+            },
+          },
+          handler: (response) => {
+            setBusyState('verifying');
+            void verifyRazorpayPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              planId: orderRes.data.plan.id,
+            })
+              .then((verified) => {
+                if (verified.status === 'paid') {
+                  onPaymentResult(
+                    'payment-success',
+                    verified.planId ?? orderRes.data.plan.id,
+                    verified.paymentId ?? response.razorpay_payment_id,
+                  );
+                } else if (verified.status === 'pending') {
+                  onPaymentResult(
+                    'payment-pending',
+                    verified.planId ?? orderRes.data.plan.id,
+                    verified.paymentId ?? response.razorpay_payment_id,
+                  );
+                } else {
+                  onPaymentResult(
+                    'payment-failed',
+                    verified.planId ?? orderRes.data.plan.id,
+                    verified.paymentId ?? response.razorpay_payment_id,
+                  );
+                }
+              })
+              .catch(() => {
+                onPaymentResult(
+                  'payment-pending',
+                  orderRes.data.plan.id,
+                  response.razorpay_payment_id,
+                );
+              })
+              .finally(() => {
+                setBusyState('idle');
+              });
+          },
+        },
+        (failure) => {
+          setBusyState('idle');
+          const failedPaymentId = failure.error?.metadata?.payment_id;
+          onPaymentResult('payment-failed', orderRes.data.plan.id, failedPaymentId);
+        },
+      );
+
+      if (!opened) {
+        setError('Unable to open Razorpay right now. Please refresh and try again.');
+        setBusyState('idle');
+      }
+    } catch {
+      setError('Unable to reach the payment service right now. Please try again shortly.');
+      setBusyState('idle');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
+      <header className="bg-white border-b border-[#E6E7EE]">
+        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('landing')}
+            className="cursor-pointer flex items-center whitespace-nowrap shrink-0"
+            aria-label="Taskora Home"
+          >
+            <Logo size="md" />
+          </button>
+          <div className="flex items-center gap-2 text-xs text-[#525766] whitespace-nowrap shrink-0">
+            <Lock className="w-3.5 h-3.5 text-[#15803D]" />
+            <span>Secure checkout via Razorpay</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-10 md:py-14">
+        <button
+          type="button"
+          onClick={() => onNavigate('landing')}
+          className="inline-flex items-center gap-2 text-sm text-[#525766] hover:text-[#14161D] mb-7 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to plans
+        </button>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left: Customer details & agreement before payment */}
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="lg:col-span-7 bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-8 space-y-6"
+          >
+            <div>
+              <p className="text-xs font-medium text-[#6E7485] mb-1.5">Step 1 of 2 · Before payment</p>
+              <h1 className="text-2xl font-bold tracking-tight text-[#14161D]">
+                Review your details
+              </h1>
+              <p className="text-sm text-[#525766] mt-1">
+                Confirm your name, receipt email, and plan before continuing to Razorpay&apos;s secure payment window.
+              </p>
+            </div>
+
+            {/* Plan Switcher */}
+            <div>
+              <span className="block text-xs font-medium text-[#525766] mb-2">Selected plan</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {BILLING_PLANS.map((item) => {
+                  const active = item.id === plan.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={busyState !== 'idle'}
+                      onClick={() => {
+                        onChangePlan(item.id);
+                        setGatewayPendingNotice(false);
+                        setError('');
+                      }}
+                      className={`text-left p-4 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                        active
+                          ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
+                          : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[#14161D]">{item.name}</span>
+                        <span className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
+                          ₹{item.priceInr}
+                          <span className="font-sans text-xs font-normal text-[#6E7485]">/mo</span>
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6E7485] mt-1">{item.tagline}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="checkout-name" className="block text-xs font-medium text-[#525766] mb-1.5">
+                  Full name
+                </label>
+                <input
+                  id="checkout-name"
+                  type="text"
+                  required
+                  maxLength={100}
+                  disabled={busyState !== 'idle'}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setGatewayPendingNotice(false);
+                  }}
+                  placeholder="Aarav Mehta"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="checkout-email" className="block text-xs font-medium text-[#525766] mb-1.5">
+                  Email for receipt &amp; access
+                </label>
+                <input
+                  id="checkout-email"
+                  type="email"
+                  required
+                  maxLength={160}
+                  disabled={busyState !== 'idle'}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setGatewayPendingNotice(false);
+                  }}
+                  placeholder="you@domain.com"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 text-xs text-[#525766] leading-relaxed cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={acceptedPolicies}
+                disabled={busyState !== 'idle'}
+                onChange={(e) => {
+                  setAcceptedPolicies(e.target.checked);
+                  setError('');
+                }}
+                className="w-4 h-4 mt-0.5 accent-[#5B3FF6] rounded shrink-0 cursor-pointer"
+              />
+              <span>
+                I agree to Taskora&apos;s{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('terms')}
+                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
+                >
+                  Terms &amp; Conditions
+                </button>
+                ,{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('privacy')}
+                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
+                >
+                  Privacy Policy
+                </button>
+                ,{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('delivery')}
+                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
+                >
+                  Digital Delivery Policy
+                </button>
+                , and{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('refunds')}
+                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
+                >
+                  Cancellation &amp; Refund Policy
+                </button>
+                .
+              </span>
+            </label>
+
+            {error && (
+              <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-4 py-3">
+                {error}
+              </p>
+            )}
+
+            {gatewayPendingNotice && (
+              <div className="bg-[#F2EFFF] border border-[#D8D0FF] rounded-xl p-4 space-y-2.5">
+                <p className="text-sm font-semibold text-[#14161D]">
+                  Ready for Razorpay handoff
+                </p>
+                <p className="text-xs text-[#525766] leading-relaxed">
+                  Online card, UPI, and netbanking checkout for <strong>{plan.name} (₹{plan.priceInr}/month)</strong>{' '}
+                  is completing final activation with Razorpay. To start right away or receive a direct payment link,
+                  email{' '}
+                  <a
+                    href={`mailto:support@taskora.in?subject=${encodeURIComponent(`Taskora ${plan.name} Plan Activation`)}&body=${encodeURIComponent(`Name: ${name}\nEmail: ${email}\nPlan: ${plan.name} (Rs. ${plan.priceInr}/month)`)}`}
+                    className="text-[#5B3FF6] font-medium underline underline-offset-2"
+                  >
+                    support@taskora.in
+                  </a>
+                  .
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={onOpenWorkspace}
+                    className="text-xs font-medium text-[#14161D] underline underline-offset-4 cursor-pointer"
+                  >
+                    Open workspace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('payment-success')}
+                    className="text-xs font-medium text-[#5B3FF6] underline underline-offset-4 cursor-pointer"
+                  >
+                    View after-payment screen
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={busyState !== 'idle'}
+              className="w-full py-3 px-5 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+            >
+              {busyState !== 'idle' && <Loader2 className="w-4 h-4 animate-spin" />}
+              {busyState === 'verifying'
+                ? 'Confirming your payment…'
+                : busyState === 'starting'
+                  ? 'Opening Razorpay…'
+                  : `Pay ₹${plan.priceInr} securely with Razorpay`}
+            </button>
+
+            <p className="text-xs text-[#6E7485] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0" />
+              <span>
+                You will be guided to Razorpay to pay via UPI, cards, netbanking, or wallets. Taskora never stores
+                your card number or banking password.
+              </span>
+            </p>
+          </form>
+
+          {/* Right: Calm order summary */}
+          <aside className="lg:col-span-5 bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-7 space-y-6">
+            <div>
+              <p className="text-xs font-medium text-[#6E7485] mb-1">Order summary</p>
+              <h2 className="text-lg font-semibold text-[#14161D]">
+                Taskora {plan.name}
+              </h2>
+              <p className="text-xs text-[#525766] mt-1 leading-relaxed">{plan.summary}</p>
+            </div>
+
+            <div className="space-y-2.5 text-sm border-y border-[#E6E7EE] py-5">
+              <div className="flex items-center justify-between text-[#525766]">
+                <span>Billing cycle</span>
+                <span className="text-[#14161D]">Monthly (cancel anytime)</span>
+              </div>
+              <div className="flex items-center justify-between text-[#525766]">
+                <span>Delivery</span>
+                <span className="text-[#14161D]">Instant online access</span>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#F2F2F6] font-semibold text-[#14161D]">
+                <span>Total due today</span>
+                <span className="font-mono tabular-nums text-lg">₹{plan.priceInr}.00</span>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-[#6E7485] mb-3">What happens next</p>
+              <ol className="space-y-2.5 text-xs text-[#525766] leading-relaxed">
+                <li>1. Review your order and continue to Razorpay&apos;s secure payment screen.</li>
+                <li>2. Choose UPI, card, netbanking, or wallet and approve the payment.</li>
+                <li>3. Return immediately to Taskora with your receipt and instant workspace access.</li>
+              </ol>
+            </div>
+
+            <div className="pt-4 border-t border-[#E6E7EE] text-xs text-[#6E7485] space-y-2">
+              <p className="font-medium text-[#525766]">After-payment screens</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('payment-success')}
+                  className="text-[#15803D] hover:underline cursor-pointer"
+                >
+                  Confirmed
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('payment-pending')}
+                  className="text-[#B45309] hover:underline cursor-pointer"
+                >
+                  Processing
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('payment-failed')}
+                  className="text-[#B91C1C] hover:underline cursor-pointer"
+                >
+                  Not completed
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <footer className="border-t border-[#E6E7EE] bg-white">
+        <div className="max-w-5xl mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6E7485]">
+          <span>© 2026 Taskora · taskora.in</span>
+          <div className="flex flex-wrap items-center gap-5">
+            <button type="button" onClick={() => onNavigate('terms')} className="hover:text-[#14161D] cursor-pointer">
+              Terms
+            </button>
+            <button type="button" onClick={() => onNavigate('privacy')} className="hover:text-[#14161D] cursor-pointer">
+              Privacy
+            </button>
+            <button type="button" onClick={() => onNavigate('refunds')} className="hover:text-[#14161D] cursor-pointer">
+              Refund Policy
+            </button>
+            <button type="button" onClick={() => onNavigate('delivery')} className="hover:text-[#14161D] cursor-pointer">
+              Delivery
+            </button>
+            <button type="button" onClick={() => onNavigate('contact')} className="hover:text-[#14161D] cursor-pointer">
+              Contact Us
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+interface PaymentStatusHandoffProps {
+  status: 'payment-success' | 'payment-pending' | 'payment-failed';
+  planId: PlanId;
+  paymentRef?: string;
+  onNavigate: (page: PublicPage) => void;
+  onOpenWorkspace: () => void;
+}
+
+export function PaymentStatusHandoff({
+  status,
+  planId,
+  paymentRef,
+  onNavigate,
+  onOpenWorkspace,
+}: PaymentStatusHandoffProps) {
+  const plan = getPlanById(planId);
+
+  return (
+    <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
+      <header className="bg-white border-b border-[#E6E7EE]">
+        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('landing')}
+            className="cursor-pointer flex items-center whitespace-nowrap shrink-0"
+            aria-label="Taskora Home"
+          >
+            <Logo size="md" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('contact')}
+            className="text-xs font-medium text-[#525766] hover:text-[#14161D] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Need help?
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-6 py-12">
+        <div className="w-full max-w-lg bg-white border border-[#E6E7EE] rounded-2xl p-8 sm:p-10 space-y-6">
+          {status === 'payment-success' && (
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-[#F0FDF4] text-[#15803D] flex items-center justify-center">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-[#15803D] mb-1.5">Step 2 of 2 · After payment</p>
+                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
+                  Payment confirmed
+                </h1>
+                <p className="text-sm text-[#525766] leading-relaxed">
+                  Thank you for subscribing to <strong>Taskora {plan.name}</strong>. Your access is delivered digitally
+                  right away, and Razorpay sends a payment receipt to your registered email address.
+                </p>
+              </div>
+            </>
+          )}
+
+          {status === 'payment-pending' && (
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-[#FFFBEB] text-[#B45309] flex items-center justify-center">
+                <Clock className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-[#B45309] mb-1.5">Step 2 of 2 · After payment</p>
+                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
+                  Confirming your payment
+                </h1>
+                <p className="text-sm text-[#525766] leading-relaxed">
+                  Your bank or UPI app is still finalizing this transaction. Please wait a few minutes and avoid making
+                  a second payment. You will receive an email receipt as soon as confirmation completes.
+                </p>
+              </div>
+            </>
+          )}
+
+          {status === 'payment-failed' && (
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] text-[#B91C1C] flex items-center justify-center">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-[#B91C1C] mb-1.5">Step 2 of 2 · After payment</p>
+                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
+                  Payment not completed
+                </h1>
+                <p className="text-sm text-[#525766] leading-relaxed">
+                  This payment was cancelled or could not go through. No subscription has been activated. If an amount
+                  was deducted by your bank or UPI app, it is automatically returned within{' '}
+                  <strong>5 to 7 business days</strong>.
+                </p>
+              </div>
+            </>
+          )}
+
+          <div className="border-y border-[#E6E7EE] py-4 space-y-2 text-sm">
+            <div className="flex items-center justify-between text-[#525766]">
+              <span>Service</span>
+              <span className="text-[#14161D] font-medium">Taskora (taskora.in)</span>
+            </div>
+            <div className="flex items-center justify-between text-[#525766]">
+              <span>Plan</span>
+              <span className="text-[#14161D] font-medium">{plan.name} · Monthly</span>
+            </div>
+            <div className="flex items-center justify-between text-[#525766]">
+              <span>Amount</span>
+              <span className="font-mono tabular-nums text-[#14161D] font-semibold">₹{plan.priceInr}.00</span>
+            </div>
+            {paymentRef && (
+              <div className="flex items-center justify-between text-[#525766]">
+                <span>Payment reference</span>
+                <span className="font-mono text-xs text-[#14161D]">{paymentRef}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between text-[#525766]">
+              <span>Delivery</span>
+              <span className="text-[#14161D]">Instant online access</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            {status === 'payment-failed' ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('checkout')}
+                className="flex-1 py-2.5 px-4 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer"
+              >
+                Try payment again
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenWorkspace}
+                className="flex-1 py-2.5 px-4 text-sm font-medium text-white bg-[#14161D] hover:bg-[#262936] rounded-lg transition-colors cursor-pointer"
+              >
+                Open my workspace
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('contact')}
+              className="inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors cursor-pointer"
+            >
+              <Mail className="w-4 h-4" />
+              Contact support
+            </button>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7485]">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('payment-success')}
+                className={`cursor-pointer ${status === 'payment-success' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
+              >
+                Confirmed
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('payment-pending')}
+                className={`cursor-pointer ${status === 'payment-pending' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
+              >
+                Processing
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('payment-failed')}
+                className={`cursor-pointer ${status === 'payment-failed' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
+              >
+                Not completed
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('refunds')}
+              className="hover:text-[#14161D] underline underline-offset-2 cursor-pointer"
+            >
+              Refund policy
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

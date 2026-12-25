@@ -1,36 +1,58 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Mail, Clock, Globe } from 'lucide-react';
 import { Logo } from './Logo';
 import type { PublicPage } from '../lib/types';
 
+export type InfoPageKind = 'terms' | 'privacy' | 'refunds' | 'delivery' | 'contact';
+
 interface LegalPageProps {
-  page: 'terms' | 'privacy' | 'refunds';
+  page: InfoPageKind;
   onNavigate: (page: PublicPage) => void;
   onOpenAuth: () => void;
 }
 
-const META = {
+const META: Record<InfoPageKind, { title: string; updated: string; summary: string }> = {
   terms: {
     title: 'Terms & Conditions',
     updated: 'Effective December 24, 2026',
     summary:
-      'Please read these terms carefully before using Taskora (taskora.in). By creating an account or subscribing to a paid plan, you agree to these terms.',
+      'Please read these terms carefully before using Taskora (taskora.in). By creating an account or subscribing to a plan, you agree to these terms.',
   },
   privacy: {
     title: 'Privacy Policy',
     updated: 'Effective December 24, 2026',
     summary:
-      'How Taskora (taskora.in) collects, stores, protects, and deletes your account data, time logs, and payment metadata.',
+      'How Taskora (taskora.in) collects, protects, and lets you manage or remove your account details, time records, and payment receipts.',
   },
   refunds: {
     title: 'Cancellation & Refund Policy',
     updated: 'Effective December 24, 2026',
     summary:
-      'Clear cancellation terms and Razorpay refund timelines for paid subscriptions on taskora.in.',
+      'Clear cancellation terms and Razorpay refund timelines for monthly subscriptions on taskora.in.',
+  },
+  delivery: {
+    title: 'Digital Delivery Policy',
+    updated: 'Effective December 24, 2026',
+    summary:
+      'Taskora is an online software service. Here is how access is delivered after your payment is confirmed — no physical shipping is involved.',
+  },
+  contact: {
+    title: 'Contact Us',
+    updated: 'Support hours: Mon–Sat, 10:00 AM – 6:00 PM IST',
+    summary:
+      'Questions about your account, billing, cancellations, or Razorpay payments on taskora.in? Reach our team directly below.',
   },
 };
 
 export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
   const info = META[page];
+
+  const navItems: { id: InfoPageKind; label: string }[] = [
+    { id: 'terms', label: 'Terms' },
+    { id: 'privacy', label: 'Privacy' },
+    { id: 'refunds', label: 'Refunds' },
+    { id: 'delivery', label: 'Delivery' },
+    { id: 'contact', label: 'Contact' },
+  ];
 
   return (
     <div className="min-h-screen bg-white text-[#14161D] flex flex-col">
@@ -46,33 +68,20 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#525766]">
-            <button
-              type="button"
-              onClick={() => onNavigate('terms')}
-              className={`hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                page === 'terms' ? 'text-[#14161D] underline underline-offset-8 decoration-[#5B3FF6] decoration-2' : ''
-              }`}
-            >
-              Terms
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('privacy')}
-              className={`hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                page === 'privacy' ? 'text-[#14161D] underline underline-offset-8 decoration-[#5B3FF6] decoration-2' : ''
-              }`}
-            >
-              Privacy
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('refunds')}
-              className={`hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                page === 'refunds' ? 'text-[#14161D] underline underline-offset-8 decoration-[#5B3FF6] decoration-2' : ''
-              }`}
-            >
-              Refunds
-            </button>
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className={`hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  page === item.id
+                    ? 'text-[#14161D] underline underline-offset-8 decoration-[#5B3FF6] decoration-2'
+                    : ''
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
           <button
@@ -96,7 +105,7 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
         </button>
 
         <p className="text-xs font-medium text-[#6E7485] mb-3">
-          Legal · {info.updated}
+          {page === 'contact' ? 'Support' : 'Legal'} · {info.updated}
         </p>
         <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-[#14161D] mb-4">
           {info.title}
@@ -106,55 +115,55 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
         </p>
 
         {page === 'terms' && (
-          <div className="prose-like space-y-8 pt-8 text-[15px] leading-relaxed text-[#383C47]">
+          <div className="space-y-8 pt-8 text-[15px] leading-relaxed text-[#383C47]">
             <section className="space-y-2">
               <h2 className="text-lg font-semibold text-[#14161D]">1. Acceptance of Terms</h2>
               <p>
-                Taskora (accessible at <strong>taskora.in</strong>) provides a web-based focus timer, time-tracking,
-                Focus Debt tracking, and freelancer earnings workspace. By registering for an account or using the
-                service, you agree to be bound by these Terms &amp; Conditions.
+                Taskora (accessible at <strong>taskora.in</strong>) provides an online focus timer, time-tracking,
+                Focus Debt tracking, and freelancer earnings workspace. By creating an account or purchasing a plan,
+                you agree to these Terms &amp; Conditions.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">2. Accounts &amp; Security</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">2. Your Account</h2>
               <p>
-                You may sign in using Google Sign-In or email and password authentication powered by Firebase
-                Authentication. You are responsible for safeguarding your login credentials and for all activity
-                recorded under your account. Email/password accounts must verify their email address before saving
-                workspace records.
+                You may sign in using your Google account or your email address and password. Please keep your login
+                details private and verify your email address before saving personal workspace records.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">3. Subscriptions &amp; Razorpay Billing</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">3. Plans &amp; Razorpay Payments</h2>
               <p>
-                Taskora offers a Free tier and paid Pro subscriptions priced in Indian Rupees (INR), inclusive of
-                applicable descriptions shown at checkout. Paid subscriptions and one-time plan renewals on{' '}
-                <strong>taskora.in</strong> are processed securely through <strong>Razorpay</strong>, which supports
-                UPI, debit/credit cards, and netbanking. Taskora does not store your full card number, CVV, or bank
-                passwords on its servers.
+                Taskora offers simple monthly subscriptions priced in Indian Rupees (INR):{' '}
+                <strong>Starter (₹50/month)</strong> and <strong>Pro (₹99/month)</strong>. All payments on{' '}
+                <strong>taskora.in</strong> are processed securely through <strong>Razorpay</strong> using UPI,
+                credit or debit cards, netbanking, or supported wallets. Taskora does not see or store your card
+                number, CVV, UPI PIN, or banking password.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">4. Your Data &amp; Acceptable Use</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">4. Ownership &amp; Acceptable Use</h2>
               <p>
-                You retain full ownership of all projects, time logs, notes, and billing figures you enter in Taskora.
-                You agree not to misuse the platform, probe or bypass security controls, attempt unauthorized access to
-                other users&apos; records, or use Taskora for unlawful activity.
+                Everything you enter in Taskora — including projects, notes, work sessions, and hourly rates — belongs
+                to you. You agree to use the service lawfully and not attempt to access another customer&apos;s
+                account or disrupt the service.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">5. Earnings &amp; Tax Disclaimer</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">5. Earnings Estimates</h2>
               <p>
-                Billable earnings, hourly rates, and project totals calculated inside Taskora are productivity
-                estimates to assist freelancers and independent consultants. They do not constitute formal accounting,
-                tax, or GST filing advice. Please verify final client invoices with your accountant.
+                Project totals and earnings shown inside Taskora help freelancers plan and review billable work. They
+                are not formal tax or accounting advice; please confirm final invoices with your accountant.
               </p>
             </section>
             <section className="space-y-2">
               <h2 className="text-lg font-semibold text-[#14161D]">6. Governing Law &amp; Contact</h2>
               <p>
-                These terms are governed by the laws of India. Any questions regarding these Terms &amp; Conditions may
-                be directed to <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">support@taskora.in</a>.
+                These terms are governed by the laws of India. Questions may be emailed to{' '}
+                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">
+                  support@taskora.in
+                </a>
+                .
               </p>
             </section>
           </div>
@@ -164,47 +173,43 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
           <div className="space-y-8 pt-8 text-[15px] leading-relaxed text-[#383C47]">
             <section className="space-y-2">
               <h2 className="text-lg font-semibold text-[#14161D]">1. Information We Collect</h2>
-              <p>
-                When you use Taskora (<strong>taskora.in</strong>), we collect only the information required to run
-                your workspace:
-              </p>
+              <p>We collect only the details needed to run your Taskora workspace:</p>
               <ul className="list-disc pl-5 space-y-1.5 text-[#525766]">
-                <li>Account identifiers: name, email address, and authentication provider metadata via Firebase Auth.</li>
-                <li>Workspace data: projects, hourly rates, currency preference (default INR), Focus Debt balances, timer state, and time-entry logs.</li>
-                <li>Payment metadata: when subscribing to paid plans via Razorpay, we receive transaction references, payment status, and billing cycle dates—never raw card details.</li>
+                <li>Your name and email address when you create or sign into your account.</li>
+                <li>The projects, hourly rates, currency preference (default INR), Focus Debt totals, and work sessions you save.</li>
+                <li>Basic payment confirmation details from Razorpay (such as receipt number, plan name, payment status, and billing date) — never your card number, CVV, or bank password.</li>
               </ul>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">2. Storage &amp; Access Isolation</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">2. Private &amp; Personal Workspace</h2>
               <p>
-                Your workspace records are stored in Google Cloud Firestore scoped strictly to your authenticated user
-                ID. Security rules prevent other users from reading, listing, or modifying your personal profile, email,
-                projects, or time entries.
+                Your profile, email address, projects, and logged hours are private to your account. Other Taskora
+                users cannot view or access your records.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">3. Local Browser Storage</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">3. Smooth Timer Continuity</h2>
               <p>
-                Taskora mirrors your active timer timestamps in browser <code>localStorage</code> so your countdown
-                resumes accurately after a tab reload or temporary connection drop. We do not use invasive third-party
-                advertising trackers.
+                We store minimal timer preferences in your browser so your active focus countdown stays accurate even
+                if you close or refresh a tab. We do not sell your information or run third-party advertising trackers.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">4. Payment Processing by Razorpay</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">4. Payment Security via Razorpay</h2>
               <p>
-                All subscription payments on <strong>taskora.in</strong> are handled by <strong>Razorpay</strong> in
-                compliance with PCI-DSS and applicable Reserve Bank of India payment regulations. Please review
-                Razorpay&apos;s privacy notice for details on how payment credentials are processed during checkout.
+                Payments on <strong>taskora.in</strong> are handled by <strong>Razorpay</strong> under strict
+                industry security standards and applicable Reserve Bank of India guidelines.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">5. Export &amp; Account Deletion</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">5. Download or Delete Your Data</h2>
               <p>
-                You can export your complete time-tracking history as CSV or JSON directly from the workspace settings
-                at any time. To request permanent deletion of your account and associated records, email{' '}
-                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">support@taskora.in</a>{' '}
-                from your registered address.
+                You can download your work history anytime from Settings. To permanently delete your account and saved
+                data, write to{' '}
+                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">
+                  support@taskora.in
+                </a>{' '}
+                from your registered email address.
               </p>
             </section>
           </div>
@@ -213,51 +218,145 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
         {page === 'refunds' && (
           <div className="space-y-8 pt-8 text-[15px] leading-relaxed text-[#383C47]">
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">1. Free Plan &amp; Subscription Cancellations</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">1. Subscription Cancellations</h2>
               <p>
-                Taskora&apos;s core workspace is free to use. If you upgrade to a paid Pro subscription on{' '}
-                <strong>taskora.in</strong>, you may cancel your subscription at any time before the next renewal
-                date. After cancellation, you retain Pro access through the end of your current paid billing period, and
-                your account will not be charged again.
+                You may cancel your <strong>Starter (₹50/month)</strong> or <strong>Pro (₹99/month)</strong>{' '}
+                subscription on <strong>taskora.in</strong> at any time before the next renewal date. You keep full
+                access through the end of the period you already paid for, and you will not be charged again.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">2. 7-Day Refund Eligibility</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">2. 7-Day Refund Window</h2>
               <p>
-                First-time paid subscribers on <strong>taskora.in</strong> are eligible for a full refund if requested
-                within <strong>7 calendar days</strong> of the initial charge. Duplicate or accidental charges caused by
-                network interruptions during checkout are refunded in full upon verification.
+                First-time subscribers on <strong>taskora.in</strong> are eligible for a full refund if requested
+                within <strong>7 calendar days</strong> of the initial payment. Accidental duplicate payments are
+                always refunded in full once verified.
               </p>
             </section>
             <section className="space-y-2">
-              <h2 className="text-lg font-semibold text-[#14161D]">3. Razorpay Refund Processing Timeline</h2>
+              <h2 className="text-lg font-semibold text-[#14161D]">3. Razorpay Refund Timeline</h2>
               <p>
-                All refunds for payments made via <strong>Razorpay</strong> (UPI, credit/debit cards, netbanking, or
-                wallets) are initiated directly through Razorpay to the <strong>original payment method</strong> used at
-                purchase. Once approved, Razorpay typically completes settlement within{' '}
-                <strong>5 to 7 business days</strong>, depending on your bank or UPI provider.
+                Approved refunds for payments completed through <strong>Razorpay</strong> (UPI, credit/debit cards,
+                netbanking, or wallets) are sent directly back to the <strong>original payment method</strong>.
+                Settlement normally takes <strong>5 to 7 business days</strong>, depending on your bank or UPI
+                provider.
               </p>
             </section>
             <section className="space-y-2">
               <h2 className="text-lg font-semibold text-[#14161D]">4. How to Request a Cancellation or Refund</h2>
               <p>
-                Send an email to{' '}
-                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">support@taskora.in</a>{' '}
-                with your registered Taskora email address and your Razorpay Payment ID (format{' '}
-                <code className="font-mono text-xs bg-[#F2F2F6] px-1.5 py-0.5 rounded">pay_...</code>). We respond
-                within 2 business days and share your Razorpay refund reference ID once initiated.
+                Email{' '}
+                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">
+                  support@taskora.in
+                </a>{' '}
+                with your registered Taskora email address and your Razorpay payment receipt reference. We reply
+                within 2 business days and share your refund confirmation once initiated.
               </p>
             </section>
+          </div>
+        )}
+
+        {page === 'delivery' && (
+          <div className="space-y-8 pt-8 text-[15px] leading-relaxed text-[#383C47]">
+            <section className="space-y-2">
+              <h2 className="text-lg font-semibold text-[#14161D]">1. Digital Service Only</h2>
+              <p>
+                Taskora (<strong>taskora.in</strong>) is an online software application. No physical goods are shipped
+                and there are no shipping or courier charges.
+              </p>
+            </section>
+            <section className="space-y-2">
+              <h2 className="text-lg font-semibold text-[#14161D]">2. Instant Access After Payment</h2>
+              <p>
+                As soon as Razorpay confirms your payment for the Starter (₹50/month) or Pro (₹99/month) plan, your
+                Taskora account reflects your subscription immediately — typically within seconds — and a receipt is
+                emailed to your registered address.
+              </p>
+            </section>
+            <section className="space-y-2">
+              <h2 className="text-lg font-semibold text-[#14161D]">3. Delayed Bank or UPI Confirmations</h2>
+              <p>
+                If a bank or UPI payment takes longer than usual to confirm, your order shows as processing until the
+                payment settles. If access is not active within 24 hours of a completed debit, write to{' '}
+                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">
+                  support@taskora.in
+                </a>{' '}
+                with your payment receipt and we will resolve it promptly.
+              </p>
+            </section>
+          </div>
+        )}
+
+        {page === 'contact' && (
+          <div className="space-y-8 pt-8">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-2xl p-6">
+                <Mail className="w-5 h-5 text-[#5B3FF6] mb-3" />
+                <h2 className="text-sm font-semibold text-[#14161D] mb-1">Email support</h2>
+                <a
+                  href="mailto:support@taskora.in"
+                  className="text-sm text-[#5B3FF6] hover:underline break-all"
+                >
+                  support@taskora.in
+                </a>
+              </div>
+
+              <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-2xl p-6">
+                <Clock className="w-5 h-5 text-[#5B3FF6] mb-3" />
+                <h2 className="text-sm font-semibold text-[#14161D] mb-1">Response time</h2>
+                <p className="text-sm text-[#525766]">Within 1–2 business days (Mon–Sat, IST)</p>
+              </div>
+
+              <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-2xl p-6">
+                <Globe className="w-5 h-5 text-[#5B3FF6] mb-3" />
+                <h2 className="text-sm font-semibold text-[#14161D] mb-1">Website</h2>
+                <p className="text-sm text-[#525766]">taskora.in · India</p>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-8 space-y-3 text-[15px] text-[#383C47] leading-relaxed">
+              <h2 className="text-lg font-semibold text-[#14161D]">Billing &amp; Refund Inquiries</h2>
+              <p>
+                For help with a payment, cancellation, or refund on <strong>taskora.in</strong>, please email{' '}
+                <a href="mailto:support@taskora.in" className="text-[#5B3FF6] underline underline-offset-4">
+                  support@taskora.in
+                </a>{' '}
+                and include your registered email address along with the Razorpay payment reference from your receipt.
+              </p>
+              <div className="flex flex-wrap items-center gap-4 pt-3 text-xs text-[#525766]">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('refunds')}
+                  className="text-[#5B3FF6] hover:underline cursor-pointer"
+                >
+                  Cancellation &amp; Refund Policy
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('delivery')}
+                  className="text-[#5B3FF6] hover:underline cursor-pointer"
+                >
+                  Digital Delivery Policy
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('terms')}
+                  className="text-[#5B3FF6] hover:underline cursor-pointer"
+                >
+                  Terms &amp; Conditions
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </main>
 
       <footer className="border-t border-[#E6E7EE] bg-[#F8F8FA]">
         <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6E7485]">
-          <div className="flex items-center gap-3">
-            <span>© 2026 Taskora · taskora.in</span>
-          </div>
-          <div className="flex items-center gap-5">
+          <span>© 2026 Taskora · taskora.in</span>
+          <div className="flex flex-wrap items-center gap-5">
             <button type="button" onClick={() => onNavigate('terms')} className="hover:text-[#14161D] cursor-pointer">
               Terms &amp; Conditions
             </button>
@@ -266,6 +365,12 @@ export function LegalPage({ page, onNavigate, onOpenAuth }: LegalPageProps) {
             </button>
             <button type="button" onClick={() => onNavigate('refunds')} className="hover:text-[#14161D] cursor-pointer">
               Cancellation &amp; Refund
+            </button>
+            <button type="button" onClick={() => onNavigate('delivery')} className="hover:text-[#14161D] cursor-pointer">
+              Digital Delivery
+            </button>
+            <button type="button" onClick={() => onNavigate('contact')} className="hover:text-[#14161D] cursor-pointer">
+              Contact Us
             </button>
           </div>
         </div>

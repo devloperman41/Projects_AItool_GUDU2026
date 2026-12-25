@@ -4,6 +4,7 @@ import { Check, Download } from 'lucide-react';
 import { CURRENCIES } from '../lib/validation';
 import { formatMinutes } from '../lib/format';
 import type { ProfileSettingsInput } from '../contexts/AuthContext';
+import type { PlanId } from '../lib/plans';
 import type { CurrencyCode, Project, PublicPage, TimeEntry, UserProfile } from '../lib/types';
 
 interface SettingsViewProps {
@@ -12,6 +13,7 @@ interface SettingsViewProps {
   entries: TimeEntry[];
   onSaveSettings: (input: ProfileSettingsInput) => Promise<void>;
   onResetDebt: () => Promise<void>;
+  onSelectPlan: (planId: PlanId) => void;
   onNavigatePublic: (page: PublicPage) => void;
   onSignOut: () => void;
 }
@@ -22,6 +24,7 @@ export function SettingsView({
   entries,
   onSaveSettings,
   onResetDebt,
+  onSelectPlan,
   onNavigatePublic,
   onSignOut,
 }: SettingsViewProps) {
@@ -210,7 +213,7 @@ export function SettingsView({
             {savedNotice && (
               <>
                 <Check className="w-4 h-4" />
-                Saved to Firestore
+                Changes saved
               </>
             )}
           </span>
@@ -224,8 +227,33 @@ export function SettingsView({
         </div>
       </form>
 
-      {/* Focus Debt Reset & Data Export */}
+      {/* Plan & Billing, Focus Debt Reset & Data Export */}
       <section className="bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-8 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E6E7EE]">
+          <div>
+            <h3 className="text-sm font-semibold text-[#14161D]">Plan &amp; billing</h3>
+            <p className="text-xs text-[#6E7485] mt-0.5">
+              Choose Starter (₹50/mo) or Pro (₹99/mo) with secure Razorpay checkout via UPI, cards, or netbanking.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectPlan('starter')}
+              className="px-3.5 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Starter ₹50
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPlan('pro')}
+              className="px-3.5 py-2 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Pro ₹99
+            </button>
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E6E7EE]">
           <div>
             <h3 className="text-sm font-semibold text-[#14161D]">Focus Debt balance</h3>
@@ -245,9 +273,9 @@ export function SettingsView({
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E6E7EE]">
           <div>
-            <h3 className="text-sm font-semibold text-[#14161D]">Export workspace data</h3>
+            <h3 className="text-sm font-semibold text-[#14161D]">Download your data</h3>
             <p className="text-xs text-[#6E7485] mt-0.5">
-              Download your settings, {projects.length} projects, and {entries.length} time entries as JSON.
+              Save a personal backup copy of your settings, {projects.length} projects, and {entries.length} time entries.
             </p>
           </div>
           <button
@@ -256,7 +284,7 @@ export function SettingsView({
             className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Download JSON
+            Download backup
           </button>
         </div>
 
@@ -270,6 +298,12 @@ export function SettingsView({
             </button>
             <button type="button" onClick={() => onNavigatePublic('refunds')} className="hover:text-[#14161D] cursor-pointer">
               Cancellation &amp; Refund
+            </button>
+            <button type="button" onClick={() => onNavigatePublic('delivery')} className="hover:text-[#14161D] cursor-pointer">
+              Digital Delivery
+            </button>
+            <button type="button" onClick={() => onNavigatePublic('contact')} className="hover:text-[#14161D] cursor-pointer">
+              Contact Us
             </button>
           </div>
           <button

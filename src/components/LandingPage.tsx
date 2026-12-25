@@ -1,21 +1,27 @@
 import { useState } from 'react';
-import { ArrowRight, Check, X } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import { Logo } from './Logo';
 import { formatCurrency } from '../lib/format';
+import { BILLING_PLANS, type PlanId } from '../lib/plans';
 import type { PublicPage } from '../lib/types';
 
 interface LandingPageProps {
   onOpenAuth: (mode?: 'signin' | 'signup') => void;
   onNavigate: (page: PublicPage) => void;
+  onSelectPlan: (planId: PlanId) => void;
   isAuthenticated: boolean;
 }
 
-export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: LandingPageProps) {
-  // Real interactive preview controls so visitors feel Focus Debt & INR calculator immediately
+export function LandingPage({
+  onOpenAuth,
+  onNavigate,
+  onSelectPlan,
+  isAuthenticated,
+}: LandingPageProps) {
+  // Interactive day model so visitors immediately understand Focus Debt and INR earnings
   const [previewRate, setPreviewRate] = useState(1800);
   const [plannedBlocks, setPlannedBlocks] = useState(6);
   const [completedBlocks, setCompletedBlocks] = useState(5);
-  const [showBillingModal, setShowBillingModal] = useState(false);
 
   const focusMinutesDone = completedBlocks * 45;
   const focusMinutesMissed = Math.max(0, plannedBlocks - completedBlocks) * 45;
@@ -47,20 +53,39 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
             </a>
             <button
               type="button"
-              onClick={() => onNavigate('refunds')}
+              onClick={() => onNavigate('contact')}
               className="hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Policies
+              Contact
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => onOpenAuth('signin')}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#14161D] rounded-lg hover:bg-[#262936] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isAuthenticated ? 'Open workspace' : 'Sign in'}
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => onOpenAuth('signin')}
+              className="px-4 py-2 text-sm font-medium text-white bg-[#14161D] rounded-lg hover:bg-[#262936] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open workspace
+            </button>
+          ) : (
+            <div className="flex items-center gap-4 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signin')}
+                className="text-sm font-medium text-[#525766] hover:text-[#14161D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+                className="px-4 py-2 text-sm font-medium text-white bg-[#14161D] rounded-lg hover:bg-[#262936] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Sign up
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -76,7 +101,7 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
                 Quiet focus. Honest time. Paid in full.
               </h1>
               <p className="text-base md:text-lg text-[#525766] leading-relaxed max-w-lg mb-9">
-                A calm workspace that keeps your timer accurate across refreshes, tracks unfinished focus as
+                A calm workspace that keeps your timer accurate even if you refresh, tracks unfinished focus as
                 measurable Focus Debt, and converts every deep-work minute into INR or global client earnings.
               </p>
               <div className="flex flex-wrap items-center gap-5">
@@ -85,22 +110,22 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
                   onClick={() => onOpenAuth('signup')}
                   className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-white bg-[#5B3FF6] rounded-lg hover:bg-[#4A2FE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Start free workspace
+                  Create your account
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <a
-                  href="#focus-debt"
+                  href="#pricing"
                   className="text-sm font-medium text-[#14161D] underline underline-offset-4 decoration-[#D4D6E0] hover:decoration-[#5B3FF6] transition-colors whitespace-nowrap shrink-0"
                 >
-                  See how Focus Debt works
+                  View plans (₹50 / ₹99)
                 </a>
               </div>
               <p className="text-xs text-[#6E7485] mt-6">
-                Free core plan · INR default · Synced securely via Firebase
+                Plans from ₹50/month · INR default · Cancel anytime
               </p>
             </div>
 
-            {/* Live Interactive Preview (real state, single-elevation hairline card) */}
+            {/* Interactive Day Model */}
             <div className="lg:col-span-5 flex flex-col justify-between bg-[#F8F8FA] border border-[#E6E7EE] rounded-2xl p-7">
               <div>
                 <div className="flex items-center justify-between text-xs text-[#6E7485] pb-5 border-b border-[#E6E7EE]">
@@ -204,13 +229,13 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
           </div>
         </section>
 
-        {/* Capabilities — Editorial Numbered Grid (no cliché icon-on-top triads) */}
+        {/* Capabilities */}
         <section id="how-it-works" className="border-t border-[#E6E7EE] bg-[#F8F8FA]">
           <div className="max-w-6xl mx-auto px-6 py-20 md:py-24">
             <div className="max-w-xl mb-14">
               <p className="text-xs font-medium text-[#6E7485] mb-3">Workflow</p>
               <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-[#14161D]">
-                Four instruments that replace scattered spreadsheets and timers
+                Four simple tools that replace scattered spreadsheets and timers
               </h2>
             </div>
 
@@ -218,12 +243,11 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
               <article className="md:col-span-7 bg-white p-8 md:p-10">
                 <p className="font-mono text-xs text-[#5B3FF6] mb-3">01. Focus Timer</p>
                 <h3 className="text-xl font-semibold text-[#14161D] mb-3">
-                  Timestamp-persisted sessions that survive refreshes
+                  Sessions that stay accurate even after refreshes
                 </h3>
                 <p className="text-[15px] text-[#525766] leading-relaxed max-w-lg">
-                  Instead of brittle browser intervals, Taskora anchors every focus and break block to an exact end
-                  timestamp saved locally and synced with Firestore. Close the tab, switch devices, or restart—your
-                  remaining time stays true to the second.
+                  Every focus and break session remembers exactly when it ends and saves privately to your account.
+                  Close the tab, switch devices, or restart—your remaining time stays completely accurate.
                 </p>
               </article>
 
@@ -244,19 +268,19 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
                   Rate cards built around INR &amp; global clients
                 </h3>
                 <p className="text-[15px] text-[#525766] leading-relaxed">
-                  Set hourly rates, target hours, and billable flags per client. Switch default currency between INR,
-                  USD, EUR, GBP, SGD, AED, CAD, or AUD anytime.
+                  Set hourly rates, target hours, and billable settings per client. Switch default currency between
+                  INR, USD, EUR, GBP, SGD, AED, CAD, or AUD anytime.
                 </p>
               </article>
 
               <article className="md:col-span-7 bg-white p-8 md:p-10">
-                <p className="font-mono text-xs text-[#15803D] mb-3">04. History &amp; Analytics</p>
+                <p className="font-mono text-xs text-[#15803D] mb-3">04. History &amp; Reports</p>
                 <h3 className="text-xl font-semibold text-[#14161D] mb-3">
-                  Editable ledger with filters, charts, and CSV export
+                  Editable ledger with filters, charts, and downloads
                 </h3>
                 <p className="text-[15px] text-[#525766] leading-relaxed max-w-lg">
-                  Fix a mislabeled task, adjust duration or hourly rate with instant earnings recalculation, inspect
-                  daily focus versus break balance across 7 to 90 days, and export clean CSV rows for invoicing.
+                  Fix a mislabeled task, adjust duration or hourly rate with instant earnings updates, inspect daily
+                  focus versus break balance across 7 to 90 days, and download clean spreadsheet reports for invoicing.
                 </p>
               </article>
             </div>
@@ -272,95 +296,97 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
                 Simple pricing in Indian Rupees
               </h2>
               <p className="text-[15px] text-[#525766]">
-                Start free with no card required. Paid plans on taskora.in are billed securely via Razorpay.
+                Monthly digital subscriptions on taskora.in with instant online access. Payments are processed
+                securely through Razorpay via UPI, cards, netbanking, or wallets.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl">
-              <div className="border border-[#E6E7EE] rounded-2xl p-8 flex flex-col justify-between bg-white">
-                <div>
-                  <p className="text-sm font-medium text-[#525766] mb-2">For solo freelancers getting started</p>
-                  <h3 className="text-2xl font-bold text-[#14161D] mb-1">Free</h3>
-                  <p className="font-mono tabular-nums text-3xl font-semibold text-[#14161D] mt-4 mb-6">
-                    ₹0 <span className="font-sans text-sm font-normal text-[#6E7485]">/ forever</span>
-                  </p>
-                  <ul className="space-y-3 text-sm text-[#525766]">
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
-                      <span>Timestamp-persisted focus &amp; break timer</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
-                      <span>Focus Debt dashboard &amp; repayment tracking</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
-                      <span>Projects CRUD with billable earnings calculator</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
-                      <span>Editable time history, filters &amp; CSV export</span>
-                    </li>
-                  </ul>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth('signup')}
-                  className="mt-8 w-full py-2.5 px-4 text-sm font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors cursor-pointer"
+              {BILLING_PLANS.map((plan) => (
+                <div
+                  key={plan.id}
+                  className={`rounded-2xl p-8 flex flex-col justify-between border ${
+                    plan.highlighted
+                      ? 'border-[#5B3FF6] bg-[#F8F8FA]'
+                      : 'border-[#E6E7EE] bg-white'
+                  }`}
                 >
-                  Create free account
-                </button>
-              </div>
-
-              <div className="border border-[#5B3FF6] rounded-2xl p-8 flex flex-col justify-between bg-[#F8F8FA]">
-                <div>
-                  <p className="text-sm font-medium text-[#5B3FF6] mb-2">For active consultants &amp; studios</p>
-                  <h3 className="text-2xl font-bold text-[#14161D] mb-1">Pro</h3>
-                  <p className="font-mono tabular-nums text-3xl font-semibold text-[#14161D] mt-4 mb-6">
-                    ₹299 <span className="font-sans text-sm font-normal text-[#6E7485]">/ month via Razorpay</span>
-                  </p>
-                  <ul className="space-y-3 text-sm text-[#525766]">
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#5B3FF6] shrink-0 mt-0.5" />
-                      <span>Everything in Free across synced devices</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#5B3FF6] shrink-0 mt-0.5" />
-                      <span>Priority Razorpay billing (UPI, cards, netbanking)</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#5B3FF6] shrink-0 mt-0.5" />
-                      <span>Extended 90-day client earnings &amp; debt reports</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#5B3FF6] shrink-0 mt-0.5" />
-                      <span>7-day refund guarantee under our refund policy</span>
-                    </li>
-                  </ul>
+                  <div>
+                    <p
+                      className={`text-sm font-medium mb-2 ${
+                        plan.highlighted ? 'text-[#5B3FF6]' : 'text-[#525766]'
+                      }`}
+                    >
+                      {plan.tagline}
+                    </p>
+                    <h3 className="text-2xl font-bold text-[#14161D] mb-1">{plan.name}</h3>
+                    <p className="font-mono tabular-nums text-3xl font-semibold text-[#14161D] mt-4 mb-6">
+                      ₹{plan.priceInr}{' '}
+                      <span className="font-sans text-sm font-normal text-[#6E7485]">
+                        / month via Razorpay
+                      </span>
+                    </p>
+                    <ul className="space-y-3 text-sm text-[#525766]">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2.5">
+                          <Check
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              plan.highlighted ? 'text-[#5B3FF6]' : 'text-[#15803D]'
+                            }`}
+                          />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlan(plan.id)}
+                    className={`mt-8 w-full py-2.5 px-4 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                      plan.highlighted
+                        ? 'text-white bg-[#5B3FF6] hover:bg-[#4A2FE0]'
+                        : 'text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE]'
+                    }`}
+                  >
+                    Continue with {plan.name} (₹{plan.priceInr}/mo)
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowBillingModal(true)}
-                  className="mt-8 w-full py-2.5 px-4 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer"
-                >
-                  View Razorpay billing details
-                </button>
-              </div>
+              ))}
             </div>
+
+            <p className="text-xs text-[#6E7485] mt-8">
+              All plans renew monthly and can be cancelled anytime before renewal. Covered by our{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('refunds')}
+                className="underline underline-offset-2 hover:text-[#14161D] cursor-pointer"
+              >
+                7-day refund policy
+              </button>{' '}
+              and{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('delivery')}
+                className="underline underline-offset-2 hover:text-[#14161D] cursor-pointer"
+              >
+                instant digital delivery
+              </button>
+              .
+            </p>
           </div>
         </section>
       </main>
 
-      {/* Quiet Footer */}
+      {/* Quiet Footer with all required verification links */}
       <footer className="border-t border-[#E6E7EE] bg-[#F8F8FA]">
         <div className="max-w-6xl mx-auto px-6 py-12 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
           <div className="space-y-2">
             <Logo size="sm" />
             <p className="text-xs text-[#6E7485]">
-              © 2026 Taskora · taskora.in · Payments processed securely via Razorpay
+              © 2026 Taskora · taskora.in · Secure payments via Razorpay
             </p>
           </div>
-          <nav className="flex flex-wrap items-center gap-6 text-xs font-medium text-[#525766]">
+          <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-[#525766]">
             <button
               type="button"
               onClick={() => onNavigate('terms')}
@@ -380,7 +406,21 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
               onClick={() => onNavigate('refunds')}
               className="hover:text-[#14161D] transition-colors cursor-pointer"
             >
-              Cancellation &amp; Refund Policy
+              Cancellation &amp; Refund
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('delivery')}
+              className="hover:text-[#14161D] transition-colors cursor-pointer"
+            >
+              Digital Delivery
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('contact')}
+              className="hover:text-[#14161D] transition-colors cursor-pointer"
+            >
+              Contact Us
             </button>
             <a href="mailto:support@taskora.in" className="hover:text-[#14161D] transition-colors">
               support@taskora.in
@@ -388,61 +428,6 @@ export function LandingPage({ onOpenAuth, onNavigate, isAuthenticated }: Landing
           </nav>
         </div>
       </footer>
-
-      {showBillingModal && (
-        <div className="fixed inset-0 z-50 bg-[#14161D]/40 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-[#E6E7EE] rounded-2xl p-6 shadow-xl">
-            <div className="flex items-start justify-between gap-4 mb-4">
-              <h3 className="text-lg font-semibold text-[#14161D]">Pro billing on taskora.in</h3>
-              <button
-                type="button"
-                onClick={() => setShowBillingModal(false)}
-                className="text-[#6E7485] hover:text-[#14161D] p-1 cursor-pointer"
-                aria-label="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-sm text-[#525766] leading-relaxed mb-4">
-              Live Razorpay checkout (UPI, cards, and netbanking) is currently configured for production release at{' '}
-              <strong>taskora.in</strong>. Every feature in this workspace is unlocked right now on your free account.
-            </p>
-            <p className="text-xs text-[#6E7485] leading-relaxed mb-6">
-              See our{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBillingModal(false);
-                  onNavigate('refunds');
-                }}
-                className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
-              >
-                Cancellation &amp; Refund Policy
-              </button>{' '}
-              for full Razorpay settlement timelines (5–7 business days).
-            </p>
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowBillingModal(false)}
-                className="px-4 py-2 text-sm font-medium text-[#525766] hover:text-[#14161D] cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBillingModal(false);
-                  onOpenAuth('signup');
-                }}
-                className="px-4 py-2 text-sm font-medium text-white bg-[#14161D] hover:bg-[#262936] rounded-lg transition-colors cursor-pointer"
-              >
-                Start free now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

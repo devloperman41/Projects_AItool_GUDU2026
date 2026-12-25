@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { LegalPage } from './components/LegalPages';
+import { CheckoutHandoff, PaymentStatusHandoff } from './components/PaymentHandoff';
 import { AuthView } from './components/AuthView';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { OverviewView } from './components/OverviewView';
@@ -14,14 +15,38 @@ import { SettingsView } from './components/SettingsView';
 import { Logo } from './components/Logo';
 import { useTaskoraData } from './hooks/useTaskoraData';
 import { useFocusTimer, type CompletedSessionPayload } from './hooks/useFocusTimer';
+import type { PlanId } from './lib/plans';
 import type { AppView, Project, PublicPage } from './lib/types';
 
-function readInitialPublicPage(): PublicPage {
-  const hash = window.location.hash.replace('#', '').toLowerCase();
-  if (hash === 'terms' || hash === 'privacy' || hash === 'refunds' || hash === 'auth') {
-    return hash;
+function readInitialRoute(): { page: PublicPage; plan: PlanId; paymentRef?: string } {
+  const params = new URLSearchParams(window.location.search);
+  const paymentParam = (params.get('payment') || '').toLowerCase();
+  const planParam = (params.get('plan') || '').toLowerCase();
+  const paymentRef = params.get('ref') || params.get('payment_id') || undefined;
+  const plan: PlanId = planParam === 'starter' ? 'starter' : 'pro';
+
+  if (paymentParam === 'success') return { page: 'payment-success', plan, paymentRef };
+  if (paymentParam === 'pending') return { page: 'payment-pending', plan, paymentRef };
+  if (paymentParam === 'failed' || paymentParam === 'cancelled') {
+    return { page: 'payment-failed', plan, paymentRef };
   }
-  return 'landing';
+
+  const hash = window.location.hash.replace('#', '').toLowerCase();
+  if (
+    hash === 'terms' ||
+    hash === 'privacy' ||
+    hash === 'refunds' ||
+    hash === 'delivery' ||
+    hash === 'contact' ||
+    hash === 'auth' ||
+    hash === 'checkout' ||
+    hash === 'payment-success' ||
+    hash === 'payment-pending' ||
+    hash === 'payment-failed'
+  ) {
+    return { page: hash, plan, paymentRef };
+  }
+  return { page: 'landing', plan, paymentRef };
 }
 
 function TaskoraRouter() {
@@ -36,7 +61,10 @@ function TaskoraRouter() {
     setFocusDebtExact,
   } = useAuth();
 
-  const [publicPage, setPublicPage] = useState<PublicPage>(readInitialPublicPage);
+  const initialRoute = readInitialRoute();
+  const [publicPage, setPublicPage] = useState<PublicPage>(initialRoute.page);
+  const [selectedPlan, setSelectedPlan] = useState<PlanId>(initialRoute.plan);
+  const [paymentRef, setPaymentRef] = useState<string | undefined>(initialRoute.paymentRef);
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [activeView, setActiveView] = useState<AppView>('overview');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -65,8 +93,9 @@ function TaskoraRouter() {
 
   useEffect(() => {
     const onHash = () => {
-      const next = readInitialPublicPage();
-      setPublicPage(next);
+      const next = readInitialRoute();
+      setPublicPage(next.page);
+      setSelectedPlan(next.plan);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -223,8 +252,86 @@ function TaskoraRouter() {
     navigatePublic('auth');
   };
 
-  // Explicit legal routes always accessible whether signed in or signed out
-  if (publicPage === 'terms' || publicPage === 'privacy' || publicPage === 'refunds') {
+  const handleSelectPlan = (planId: PlanId) => {
+    setSelectedPlan(planId);
+    setPaymentRef(undefined);
+    navigatePublic('checkout');
+  };
+
+  const handlePaymentResult = useCallback(
+    (
+      status: 'payment-success' | 'payment-pending' | 'payment-failed',
+      planId: PlanId,
+      ref?: string,
+    ) => {
+      setSelectedPlan(planId);
+      setPaymentRef(ref);
+      setPublicPage(status);
+      const query = new URLSearchParams();
+      query.set(
+        'payment',
+        status === 'payment-success' ? 'success' : status === 'payment-pending' ? 'pending' : 'failed',
+      );
+      query.set('plan', planId);
+      if (ref) query.set('ref', ref);
+      window.history.replaceState(null, '', `${window.location.pathname}?${query.toString()}#${status}`);
+      window.scrollTo({ top: 0 });
+    },
+    [],
+  );
+
+  // Pre-payment handoff screen
+  if (publicPage === 'checkout') {
+    return (
+      <CheckoutHandoff
+        planId={selectedPlan}
+        initialName={profile?.displayName || user?.displayName || ''}
+        initialEmail={profile?.email || user?.email || ''}
+        onChangePlan={setSelectedPlan}
+        onNavigate={navigatePublic}
+        onPaymentResult={handlePaymentResult}
+        onOpenWorkspace={() => {
+          if (user && user.emailVerified && profile) {
+            navigatePublic('landing');
+          } else {
+            handleOpenAuth('signup');
+          }
+        }}
+      />
+    );
+  }
+
+  // Post-payment handoff status screens
+  if (
+    publicPage === 'payment-success' ||
+    publicPage === 'payment-pending' ||
+    publicPage === 'payment-failed'
+  ) {
+    return (
+      <PaymentStatusHandoff
+        status={publicPage}
+        planId={selectedPlan}
+        paymentRef={paymentRef}
+        onNavigate={navigatePublic}
+        onOpenWorkspace={() => {
+          if (user && user.emailVerified && profile) {
+            navigatePublic('landing');
+          } else {
+            handleOpenAuth('signin');
+          }
+        }}
+      />
+    );
+  }
+
+  // Explicit legal, delivery & contact pages always accessible
+  if (
+    publicPage === 'terms' ||
+    publicPage === 'privacy' ||
+    publicPage === 'refunds' ||
+    publicPage === 'delivery' ||
+    publicPage === 'contact'
+  ) {
     return (
       <LegalPage
         page={publicPage}
@@ -276,6 +383,7 @@ function TaskoraRouter() {
       <LandingPage
         onOpenAuth={handleOpenAuth}
         onNavigate={navigatePublic}
+        onSelectPlan={handleSelectPlan}
         isAuthenticated={false}
       />
     );
@@ -374,6 +482,7 @@ function TaskoraRouter() {
             entries={entries}
             onSaveSettings={updateSettings}
             onResetDebt={() => setFocusDebtExact(0)}
+            onSelectPlan={handleSelectPlan}
             onNavigatePublic={navigatePublic}
             onSignOut={() => {
               void signOut();
