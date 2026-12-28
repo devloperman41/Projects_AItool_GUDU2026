@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { createPaymentsApiV1Router } from './server/apiV1.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -281,7 +282,7 @@ app.get('/api/payments/config', (_req: Request, res: Response) => {
 });
 
 // Create a server-authoritative Razorpay order (never trusts client amounts)
-app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, res: Response) => {
+async function handleCreateOrder(req: Request, res: Response): Promise<void> {
   if (!isRazorpayConfigured()) {
     res.status(503).json({
       code: 'GATEWAY_NOT_READY',
@@ -417,10 +418,12 @@ app.post('/api/payments/create-order', paymentRateLimiter, async (req: Request, 
       error: 'Unable to reach our payment provider right now. Please try again shortly.',
     });
   }
-});
+}
+
+app.post('/api/payments/create-order', paymentRateLimiter, handleCreateOrder);
 
 // Verify Razorpay payment signature and confirm final status server-side
-app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: Response) => {
+async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
   if (!isRazorpayConfigured()) {
     res.status(503).json({
       error: 'Online payment verification is currently unavailable. Please contact support@taskora.in.',
@@ -560,7 +563,20 @@ app.post('/api/payments/verify', paymentRateLimiter, async (req: Request, res: R
         ? calculateDaysForCustomAmount(fallbackInr)
         : PLAN_CATALOG[resolvedPlanId].days),
   });
+}
+
+app.post('/api/payments/verify', paymentRateLimiter, handleVerifyPayment);
+
+// Mount order and payment processing routes under /api/v1
+const apiV1Router = createPaymentsApiV1Router({
+  getRazorpayCredentials,
+  basicAuthHeader,
+  pendingOrders,
+  handleCreateOrder,
+  handleVerifyPayment,
+  paymentRateLimiter,
 });
+app.use('/api/v1', apiV1Router);
 
 // JSON error fallback for API routes
 app.use('/api', (_req: Request, res: Response) => {
