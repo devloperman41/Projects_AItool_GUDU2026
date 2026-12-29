@@ -3,8 +3,10 @@ import { format } from 'date-fns';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Loader2,
   Lock,
   Mail,
@@ -15,22 +17,36 @@ import {
   BILLING_PLANS,
   CUSTOM_AMOUNT_MAX,
   CUSTOM_AMOUNT_MIN,
+  DEFOCUS_MAX_HOURS,
+  DEFOCUS_MIN_HOURS,
+  DEFOCUS_RATE_PER_HOUR_INR,
   EXTENSION_PLANS,
   calculateDaysForCustomAmount,
+  calculateDefocusPriceInr,
   clampCustomAmount,
+  clampDefocusHours,
   getPlanById,
   type PlanId,
 } from '../lib/plans';
 import {
   createRazorpayOrder,
+  fetchHandoffStatus,
   fetchPaymentConfig,
   loadRazorpayScript,
   openRazorpayCheckout,
   verifyRazorpayPayment,
+  type HandoffTokenState,
 } from '../lib/razorpay';
 import type { PublicPage } from '../lib/types';
 
 const DAY_MS = 86_400_000;
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 type PaymentStatusPage = 'payment-success' | 'payment-pending' | 'payment-failed';
 
@@ -39,15 +55,18 @@ export interface VerifiedPaymentDetails {
   paymentId?: string;
   amountInr?: number;
   daysAdded?: number;
+  hoursAdded?: number | null;
+  handoff?: HandoffTokenState;
 }
 
 interface CheckoutHandoffProps {
   planId: PlanId;
   customAmountInr: number;
+  defocusHours: number;
   initialName?: string;
   initialEmail?: string;
   paidUntilMs?: number;
-  onChangePlan: (planId: PlanId, customAmountInr?: number) => void;
+  onChangePlan: (planId: PlanId, customAmountInr?: number, defocusHours?: number) => void;
   onNavigate: (page: PublicPage) => void;
   onPaymentResult: (
     status: PaymentStatusPage,
@@ -61,6 +80,7 @@ interface CheckoutHandoffProps {
 export function CheckoutHandoff({
   planId,
   customAmountInr,
+  defocusHours,
   initialName = '',
   initialEmail = '',
   paidUntilMs,
@@ -70,6 +90,7 @@ export function CheckoutHandoff({
   onOpenWorkspace,
 }: CheckoutHandoffProps) {
   const [customInput, setCustomInput] = useState(String(clampCustomAmount(customAmountInr)));
+  const [hoursInput, setHoursInput] = useState(String(clampDefocusHours(defocusHours)));
   const parsedCustom = Number(customInput);
   const customValid =
     Number.isFinite(parsedCustom) &&
@@ -78,7 +99,17 @@ export function CheckoutHandoff({
     parsedCustom <= CUSTOM_AMOUNT_MAX;
   const effectiveCustomAmount = customValid ? parsedCustom : clampCustomAmount(customAmountInr);
   const customDays = calculateDaysForCustomAmount(effectiveCustomAmount);
-  const plan = getPlanById(planId, effectiveCustomAmount);
+
+  const parsedHours = Number(hoursInput);
+  const hoursValid =
+    Number.isFinite(parsedHours) &&
+    Number.isInteger(parsedHours) &&
+    parsedHours >= DEFOCUS_MIN_HOURS &&
+    parsedHours <= DEFOCUS_MAX_HOURS;
+  const effectiveHours = hoursValid ? parsedHours : clampDefocusHours(defocusHours);
+  const defocusPrice = calculateDefocusPriceInr(effectiveHours);
+
+  const plan = getPlanById(planId, effectiveCustomAmount, effectiveHours);
   const baseExpiryMs = paidUntilMs && paidUntilMs > Date.now() ? paidUntilMs : Date.now();
   const projectedExpiryLabel = format(baseExpiryMs + plan.days * DAY_MS, 'd MMM yyyy');
   const [name, setName] = useState(initialName);
@@ -87,6 +118,23 @@ export function CheckoutHandoff({
   const [error, setError] = useState('');
   const [busyState, setBusyState] = useState<'idle' | 'starting' | 'verifying'>('idle');
   const [gatewayPendingNotice, setGatewayPendingNotice] = useState(false);
+  const [activeHandoff, setActiveHandoff] = useState<HandoffTokenState | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [remainingSec, setRemainingSec] = useState<number>(300);
+
+  useEffect(() => {
+    if (!activeHandoff) return;
+    const tick = () => {
+      if (activeHandoff.status === 'paid') {
+        setRemainingSec(0);
+        return;
+      }
+      setRemainingSec(Math.max(0, Math.ceil((activeHandoff.expiresAtMs - Date.now()) / 1000)));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [activeHandoff]);
 
   useEffect(() => {
     let active = true;
@@ -126,6 +174,11 @@ export function CheckoutHandoff({
       return;
     }
 
+    if (plan.id === 'defocus' && !hoursValid) {
+      setError(`Please select whole hours between ${DEFOCUS_MIN_HOURS} and ${DEFOCUS_MAX_HOURS}.`);
+      return;
+    }
+
     setBusyState('starting');
     try {
       const orderRes = await createRazorpayOrder({
@@ -133,6 +186,7 @@ export function CheckoutHandoff({
         name: trimmedName,
         email: trimmedEmail,
         customAmountInr: plan.id === 'custom' ? effectiveCustomAmount : undefined,
+        hours: plan.id === 'defocus' ? effectiveHours : undefined,
       });
 
       if (!orderRes.ok) {
@@ -143,6 +197,11 @@ export function CheckoutHandoff({
         }
         setBusyState('idle');
         return;
+      }
+
+      const issuedHandoff = orderRes.data.handoff;
+      if (issuedHandoff) {
+        setActiveHandoff(issuedHandoff);
       }
 
       const scriptReady = await loadRazorpayScript();
@@ -168,6 +227,7 @@ export function CheckoutHandoff({
           },
           notes: {
             plan: orderRes.data.plan.id,
+            ...(orderRes.data.plan.hours ? { hours: String(orderRes.data.plan.hours) } : {}),
           },
           theme: {
             color: '#5B3FF6',
@@ -186,6 +246,9 @@ export function CheckoutHandoff({
               planId: orderRes.data.plan.id,
             })
               .then((verified) => {
+                const nextHandoff = verified.handoff ?? issuedHandoff;
+                if (nextHandoff) setActiveHandoff(nextHandoff);
+
                 if (verified.status === 'paid') {
                   onPaymentResult(
                     'payment-success',
@@ -196,6 +259,8 @@ export function CheckoutHandoff({
                       paymentId: verified.paymentId ?? response.razorpay_payment_id,
                       amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
                       daysAdded: verified.daysAdded ?? orderRes.data.plan.days,
+                      hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
+                      handoff: nextHandoff,
                     },
                   );
                 } else if (verified.status === 'pending') {
@@ -206,6 +271,9 @@ export function CheckoutHandoff({
                     {
                       orderId: verified.orderId ?? response.razorpay_order_id,
                       paymentId: verified.paymentId ?? response.razorpay_payment_id,
+                      amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
+                      hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
+                      handoff: nextHandoff,
                     },
                   );
                 } else {
@@ -213,6 +281,13 @@ export function CheckoutHandoff({
                     'payment-failed',
                     verified.planId ?? orderRes.data.plan.id,
                     verified.paymentId ?? response.razorpay_payment_id,
+                    {
+                      orderId: verified.orderId ?? response.razorpay_order_id,
+                      paymentId: verified.paymentId ?? response.razorpay_payment_id,
+                      amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
+                      hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
+                      handoff: nextHandoff,
+                    },
                   );
                 }
               })
@@ -221,6 +296,13 @@ export function CheckoutHandoff({
                   'payment-pending',
                   orderRes.data.plan.id,
                   response.razorpay_payment_id,
+                  {
+                    orderId: response.razorpay_order_id,
+                    paymentId: response.razorpay_payment_id,
+                    amountInr: orderRes.data.plan.priceInr,
+                    hoursAdded: orderRes.data.plan.hours ?? null,
+                    handoff: issuedHandoff,
+                  },
                 );
               })
               .finally(() => {
@@ -231,7 +313,13 @@ export function CheckoutHandoff({
         (failure) => {
           setBusyState('idle');
           const failedPaymentId = failure.error?.metadata?.payment_id;
-          onPaymentResult('payment-failed', orderRes.data.plan.id, failedPaymentId);
+          onPaymentResult('payment-failed', orderRes.data.plan.id, failedPaymentId, {
+            orderId: orderRes.data.orderId,
+            paymentId: failedPaymentId,
+            amountInr: orderRes.data.plan.priceInr,
+            hoursAdded: orderRes.data.plan.hours ?? null,
+            handoff: issuedHandoff,
+          });
         },
       );
 
@@ -414,6 +502,63 @@ export function CheckoutHandoff({
                   </div>
                 </div>
               </div>
+
+              {/* Defocus for Students (₹59 / hour) */}
+              <div
+                onClick={() => {
+                  if (plan.id !== 'defocus' && busyState === 'idle') {
+                    onChangePlan('defocus', undefined, effectiveHours);
+                  }
+                }}
+                className={`p-4 rounded-xl border transition-colors ${
+                  plan.id === 'defocus'
+                    ? 'border-[#5B3FF6] bg-[#F2EFFF]/40'
+                    : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[#14161D]">Defocus for Students</p>
+                    <p className="text-xs text-[#6E7485]">
+                      Distraction-free study pass · ₹{DEFOCUS_RATE_PER_HOUR_INR}/hr ({DEFOCUS_MIN_HOURS}–{DEFOCUS_MAX_HOURS} hrs)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        aria-label="Defocus study hours"
+                        type="number"
+                        min={DEFOCUS_MIN_HOURS}
+                        max={DEFOCUS_MAX_HOURS}
+                        step={1}
+                        disabled={busyState !== 'idle'}
+                        value={hoursInput}
+                        onFocus={() => onChangePlan('defocus', undefined, effectiveHours)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setHoursInput(raw);
+                          setGatewayPendingNotice(false);
+                          setError('');
+                          const num = Number(raw);
+                          if (Number.isInteger(num) && num >= DEFOCUS_MIN_HOURS && num <= DEFOCUS_MAX_HOURS) {
+                            onChangePlan('defocus', undefined, num);
+                          } else {
+                            onChangePlan('defocus');
+                          }
+                        }}
+                        className="w-20 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
+                      />
+                      <span className="text-xs text-[#6E7485]">hr</span>
+                    </div>
+                    <div className="text-right min-w-[76px]">
+                      <p className="font-mono tabular-nums text-sm font-semibold text-[#5B3FF6]">
+                        ₹{defocusPrice}
+                      </p>
+                      <p className="text-[11px] text-[#6E7485]">total</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -584,12 +729,22 @@ export function CheckoutHandoff({
               <div className="flex items-center justify-between text-[#525766]">
                 <span>Duration</span>
                 <span className="text-[#14161D]">
-                  {plan.isExtension ? `Adds ${plan.days} more days` : `${plan.days} days`}
+                  {plan.isHourly
+                    ? `${plan.hours ?? effectiveHours} ${(plan.hours ?? effectiveHours) === 1 ? 'hour' : 'hours'} focus pass`
+                    : plan.isExtension
+                      ? `Adds ${plan.days} more days`
+                      : `${plan.days} days`}
                 </span>
               </div>
+              {!plan.isHourly && (
+                <div className="flex items-center justify-between text-[#525766]">
+                  <span>Access valid until</span>
+                  <span className="text-[#14161D] font-medium">{projectedExpiryLabel}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[#525766]">
-                <span>Access valid until</span>
-                <span className="text-[#14161D] font-medium">{projectedExpiryLabel}</span>
+                <span>Confirmation window</span>
+                <span className="text-[#14161D]">5 minutes</span>
               </div>
               <div className="flex items-center justify-between text-[#525766]">
                 <span>Delivery</span>
@@ -600,6 +755,34 @@ export function CheckoutHandoff({
                 <span className="font-mono tabular-nums text-lg">₹{plan.priceInr}.00</span>
               </div>
             </div>
+
+            {activeHandoff && (
+              <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[#14161D]">Handoff token</span>
+                  <span className="font-mono tabular-nums text-[#5B3FF6]">
+                    Wait {formatCountdown(remainingSec)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] font-mono bg-white border border-[#D4D6E0] rounded-lg px-2.5 py-1.5 text-[#14161D] truncate">
+                    {activeHandoff.token}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(activeHandoff.token);
+                      setCopiedToken(true);
+                      window.setTimeout(() => setCopiedToken(false), 2000);
+                    }}
+                    className="p-1.5 text-[#525766] hover:text-[#14161D] bg-white border border-[#D4D6E0] rounded-lg cursor-pointer shrink-0"
+                    aria-label="Copy handoff token"
+                  >
+                    {copiedToken ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <p className="text-xs font-medium text-[#6E7485] mb-3">What happens next</p>
@@ -672,10 +855,14 @@ interface PaymentStatusHandoffProps {
   status: 'payment-success' | 'payment-pending' | 'payment-failed';
   planId: PlanId;
   customAmountInr?: number;
+  defocusHours?: number;
   paymentRef?: string;
   paidUntilMs?: number;
+  handoff?: HandoffTokenState | null;
+  onHandoffUpdate?: (next: HandoffTokenState) => void;
+  onStatusChange?: (status: 'payment-success' | 'payment-pending' | 'payment-failed') => void;
   onNavigate: (page: PublicPage) => void;
-  onExtendPlan: (planId: PlanId, customAmountInr?: number) => void;
+  onExtendPlan: (planId: PlanId, customAmountInr?: number, defocusHours?: number) => void;
   onOpenWorkspace: () => void;
 }
 
@@ -683,13 +870,59 @@ export function PaymentStatusHandoff({
   status,
   planId,
   customAmountInr,
+  defocusHours,
   paymentRef,
   paidUntilMs,
+  handoff,
+  onHandoffUpdate,
+  onStatusChange,
   onNavigate,
   onExtendPlan,
   onOpenWorkspace,
 }: PaymentStatusHandoffProps) {
-  const plan = getPlanById(planId, customAmountInr);
+  const plan = getPlanById(planId, customAmountInr, defocusHours);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [waitRemaining, setWaitRemaining] = useState<number>(() => {
+    if (!handoff) return 0;
+    if (handoff.status === 'paid') return 0;
+    return Math.max(0, Math.ceil((handoff.expiresAtMs - Date.now()) / 1000));
+  });
+
+  useEffect(() => {
+    if (!handoff) return;
+    const tick = () => {
+      if (handoff.status === 'paid') {
+        setWaitRemaining(0);
+        return;
+      }
+      setWaitRemaining(Math.max(0, Math.ceil((handoff.expiresAtMs - Date.now()) / 1000)));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [handoff]);
+
+  useEffect(() => {
+    if (status !== 'payment-pending' || !handoff?.token) return;
+    let active = true;
+    const poll = async () => {
+      const latest = await fetchHandoffStatus(handoff.token);
+      if (!active || !latest) return;
+      onHandoffUpdate?.(latest);
+      if (latest.status === 'paid') {
+        onStatusChange?.('payment-success');
+      } else if (latest.status === 'failed' || latest.status === 'expired') {
+        onStatusChange?.('payment-failed');
+      }
+    };
+    const id = window.setInterval(() => {
+      void poll();
+    }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [status, handoff?.token, onHandoffUpdate, onStatusChange]);
 
   return (
     <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
@@ -778,14 +1011,18 @@ export function PaymentStatusHandoff({
             <div className="flex items-center justify-between text-[#525766]">
               <span>Option</span>
               <span className="text-[#14161D] font-medium">
-                {plan.name} · {plan.days} days
+                {plan.isHourly
+                  ? `${plan.name}`
+                  : `${plan.name} · ${plan.days} days`}
               </span>
             </div>
             <div className="flex items-center justify-between text-[#525766]">
               <span>Amount</span>
-              <span className="font-mono tabular-nums text-[#14161D] font-semibold">₹{plan.priceInr}.00</span>
+              <span className="font-mono tabular-nums text-[#14161D] font-semibold">
+                ₹{handoff?.amountInr ?? plan.priceInr}.00
+              </span>
             </div>
-            {paidUntilMs && status === 'payment-success' && (
+            {paidUntilMs && status === 'payment-success' && !plan.isHourly && (
               <div className="flex items-center justify-between text-[#525766]">
                 <span>Valid until</span>
                 <span className="text-[#15803D] font-medium">{format(paidUntilMs, 'd MMM yyyy')}</span>
@@ -802,6 +1039,49 @@ export function PaymentStatusHandoff({
               <span className="text-[#14161D]">Instant online access</span>
             </div>
           </div>
+
+          {handoff && (
+            <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#14161D]">Checkout handoff token</span>
+                <span
+                  className={`font-mono tabular-nums font-medium ${
+                    status === 'payment-success'
+                      ? 'text-[#15803D]'
+                      : status === 'payment-failed'
+                        ? 'text-[#B91C1C]'
+                        : 'text-[#B45309]'
+                  }`}
+                >
+                  {status === 'payment-success'
+                    ? 'Confirmed'
+                    : waitRemaining > 0
+                      ? `Wait ${formatCountdown(waitRemaining)}`
+                      : 'Window expired'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-[11px] font-mono bg-white border border-[#D4D6E0] rounded-lg px-2.5 py-2 text-[#14161D] truncate">
+                  {handoff.token}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(handoff.token);
+                    setCopiedToken(true);
+                    window.setTimeout(() => setCopiedToken(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg cursor-pointer shrink-0"
+                >
+                  {copiedToken ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedToken ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#6E7485]">
+                Status: {status === 'payment-success' ? 'Success' : status === 'payment-pending' ? 'Waiting (up to 5 minutes)' : 'Not completed'} · Amount: ₹{handoff.amountInr}.00
+              </p>
+            </div>
+          )}
 
           {status === 'payment-success' && (
             <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-3">

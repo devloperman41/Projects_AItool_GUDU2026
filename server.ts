@@ -4,22 +4,50 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createPaymentsApiV1Router } from './server/apiV1.ts';
+import {
+  createPaymentsApiV1Router,
+  type ApiOrderRecord,
+  type ApiPlanId,
+  type HandoffPublicPayload,
+  type HandoffRecord,
+  type HandoffStatus,
+} from './server/apiV1.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-type PlanId = 'starter' | 'pro' | 'extend15' | 'extend30' | 'tier59' | 'tier69' | 'custom';
+type PlanId = ApiPlanId;
 
 const CUSTOM_AMOUNT_MIN = 10;
 const CUSTOM_AMOUNT_MAX = 10000;
+
+const DEFOCUS_RATE_PER_HOUR_INR = 59;
+const DEFOCUS_MIN_HOURS = 1;
+const DEFOCUS_MAX_HOURS = 24;
+
+const HANDOFF_WAIT_SECONDS = 300;
+const HANDOFF_WAIT_MS = HANDOFF_WAIT_SECONDS * 1000;
+const HANDOFF_TOKEN_PATTERN = /^hnd_([A-Za-z0-9_-]{10,400})\.([A-Za-z0-9_-]{43})$/;
+const EPHEMERAL_HANDOFF_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getHandoffSigningSecret(): string {
+  return (
+    process.env.TASKORA_HANDOFF_SECRET ||
+    process.env.TASKORA_API_KEY ||
+    EPHEMERAL_HANDOFF_SECRET
+  ).trim();
+}
 
 function calculateDaysForCustomAmount(amountInr: number): number {
   return Math.max(1, Math.round((amountInr * 30) / 50));
 }
 
+function calculateDefocusPriceInr(hours: number): number {
+  return hours * DEFOCUS_RATE_PER_HOUR_INR;
+}
+
 interface PlanConfig {
-  id: Exclude<PlanId, 'custom'>;
+  id: Exclude<PlanId, 'custom' | 'defocus'>;
   name: string;
   priceInr: number;
   amountPaise: number;
@@ -27,20 +55,9 @@ interface PlanConfig {
   description: string;
 }
 
-interface PendingOrderRecord {
-  orderId: string;
-  planId: PlanId;
-  amountPaise: number;
-  priceInr: number;
-  days: number;
-  currency: 'INR';
-  customerEmail: string;
-  customerName: string;
-  receipt: string;
-  createdAtMs: number;
-}
+type PendingOrderRecord = ApiOrderRecord;
 
-const PLAN_CATALOG: Record<Exclude<PlanId, 'custom'>, PlanConfig> = {
+const PLAN_CATALOG: Record<Exclude<PlanId, 'custom' | 'defocus'>, PlanConfig> = {
   starter: {
     id: 'starter',
     name: 'Starter',
@@ -98,10 +115,144 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
 
-// Keep a bounded in-memory ledger of recently created orders to cross-check plan & amount
+// Keep a bounded in-memory ledger of recently created orders and handoff tokens
 const MAX_TRACKED_ORDERS = 2000;
 const ORDER_TTL_MS = 24 * 60 * 60 * 1000;
 const pendingOrders = new Map<string, PendingOrderRecord>();
+const handoffRecords = new Map<string, HandoffRecord>();
+const orderToHandoffToken = new Map<string, string>();
+
+interface HandoffTokenClaims {
+  orderId: string;
+  planId: PlanId;
+  amountPaise: number;
+  amountInr: number;
+  days: number;
+  hours?: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+function signHandoffToken(claims: HandoffTokenClaims): string {
+  const encoded = Buffer.from(
+    JSON.stringify({
+      o: claims.orderId,
+      p: claims.planId,
+      a: claims.amountPaise,
+      d: claims.days,
+      h: claims.hours ?? 0,
+      c: claims.createdAtMs,
+      e: claims.expiresAtMs,
+    }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getHandoffSigningSecret())
+    .update(encoded, 'utf8')
+    .digest('base64url');
+  return `hnd_${encoded}.${sig}`;
+}
+
+function verifyHandoffToken(rawToken: string): HandoffTokenClaims | null {
+  const match = HANDOFF_TOKEN_PATTERN.exec(rawToken);
+  if (!match) return null;
+  const [, encoded, providedSig] = match;
+  const expectedSig = crypto
+    .createHmac('sha256', getHandoffSigningSecret())
+    .update(encoded, 'utf8')
+    .digest('base64url');
+  const a = Buffer.from(expectedSig, 'utf8');
+  const b = Buffer.from(providedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      o?: unknown;
+      p?: unknown;
+      a?: unknown;
+      d?: unknown;
+      h?: unknown;
+      c?: unknown;
+      e?: unknown;
+    };
+    const orderId = typeof parsed.o === 'string' && ORDER_ID_PATTERN.test(parsed.o) ? parsed.o : '';
+    const planId = parsePlanId(parsed.p);
+    const amountPaise = Number(parsed.a);
+    const days = Number(parsed.d);
+    const hours = Number(parsed.h);
+    const createdAtMs = Number(parsed.c);
+    const expiresAtMs = Number(parsed.e);
+    if (
+      !orderId ||
+      !planId ||
+      !Number.isInteger(amountPaise) ||
+      amountPaise < 100 ||
+      !Number.isFinite(days) ||
+      days < 0 ||
+      !Number.isFinite(createdAtMs) ||
+      !Number.isFinite(expiresAtMs) ||
+      expiresAtMs <= createdAtMs
+    ) {
+      return null;
+    }
+    return {
+      orderId,
+      planId,
+      amountPaise,
+      amountInr: Math.round(amountPaise / 100),
+      days,
+      hours: hours > 0 ? hours : undefined,
+      createdAtMs,
+      expiresAtMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildHandoffResponse(record: HandoffRecord): HandoffPublicPayload {
+  const now = Date.now();
+  const expired = record.status !== 'paid' && now >= record.expiresAtMs;
+  const effectiveStatus: HandoffStatus = expired ? 'expired' : record.status;
+  const remainingSeconds =
+    effectiveStatus === 'paid' || expired
+      ? 0
+      : Math.max(0, Math.ceil((record.expiresAtMs - now) / 1000));
+  return {
+    valid: true,
+    token: record.token,
+    success: effectiveStatus === 'paid',
+    status: effectiveStatus,
+    orderId: record.orderId,
+    paymentId: record.paymentId ?? null,
+    planId: record.planId,
+    amountInr: record.amountInr,
+    amountPaise: record.amountPaise,
+    currency: 'INR',
+    days: record.days,
+    hours: record.hours ?? null,
+    waitTimeSeconds: HANDOFF_WAIT_SECONDS,
+    remainingSeconds,
+    expired,
+    createdAt: new Date(record.createdAtMs).toISOString(),
+    expiresAt: new Date(record.expiresAtMs).toISOString(),
+    expiresAtMs: record.expiresAtMs,
+  };
+}
+
+function updateHandoffForOrder(orderId: string, status: HandoffStatus, paymentId?: string): HandoffRecord | null {
+  const token = orderToHandoffToken.get(orderId);
+  if (!token) return null;
+  const rec = handoffRecords.get(token);
+  if (!rec) return null;
+  if (rec.status !== 'paid' || status === 'paid') {
+    rec.status = status;
+  }
+  if (paymentId) {
+    rec.paymentId = paymentId;
+  }
+  return rec;
+}
 
 // Simple per-IP sliding window rate limiter for payment routes
 const RATE_WINDOW_MS = 60 * 1000;
@@ -135,6 +286,19 @@ function pruneOrders(): void {
     const oldestKey = pendingOrders.keys().next().value;
     if (!oldestKey) break;
     pendingOrders.delete(oldestKey);
+    const oldToken = orderToHandoffToken.get(oldestKey);
+    if (oldToken) {
+      handoffRecords.delete(oldToken);
+      orderToHandoffToken.delete(oldestKey);
+    }
+  }
+  for (const [token, rec] of handoffRecords) {
+    if (now - rec.createdAtMs > ORDER_TTL_MS) {
+      handoffRecords.delete(token);
+      if (orderToHandoffToken.get(rec.orderId) === token) {
+        orderToHandoffToken.delete(rec.orderId);
+      }
+    }
   }
 }
 
@@ -185,7 +349,8 @@ function parsePlanId(value: unknown): PlanId | null {
     value === 'extend30' ||
     value === 'tier59' ||
     value === 'tier69' ||
-    value === 'custom'
+    value === 'custom' ||
+    value === 'defocus'
   ) {
     return value;
   }
@@ -244,9 +409,15 @@ app.post(
       ]);
       if (allowedEvents.has(eventName)) {
         const entity = event.payload?.payment?.entity;
-        if (entity?.order_id && pendingOrders.has(entity.order_id)) {
-          // Order event acknowledged and verified
-          console.info(`Razorpay webhook verified: ${eventName}`);
+        if (entity?.order_id) {
+          if (eventName === 'payment.captured' || eventName === 'order.paid') {
+            updateHandoffForOrder(entity.order_id, 'paid', entity.id);
+          } else if (eventName === 'payment.failed') {
+            updateHandoffForOrder(entity.order_id, 'failed', entity.id);
+          }
+          if (pendingOrders.has(entity.order_id)) {
+            console.info(`Razorpay webhook verified: ${eventName}`);
+          }
         }
       }
       res.status(200).json({ received: true });
@@ -278,6 +449,14 @@ app.get('/api/payments/config', (_req: Request, res: Response) => {
       maxInr: CUSTOM_AMOUNT_MAX,
       daysPer50Inr: 30,
     },
+    defocus: {
+      id: 'defocus',
+      name: 'Defocus for Students',
+      ratePerHourInr: DEFOCUS_RATE_PER_HOUR_INR,
+      minHours: DEFOCUS_MIN_HOURS,
+      maxHours: DEFOCUS_MAX_HOURS,
+    },
+    handoffWaitSeconds: HANDOFF_WAIT_SECONDS,
   });
 });
 
@@ -314,10 +493,29 @@ async function handleCreateOrder(req: Request, res: Response): Promise<void> {
     priceInr: number;
     amountPaise: number;
     days: number;
+    hours?: number;
     description: string;
   };
 
-  if (planId === 'custom') {
+  if (planId === 'defocus') {
+    const rawHours = req.body?.hours === undefined ? 1 : Number(req.body.hours);
+    if (!Number.isInteger(rawHours) || rawHours < DEFOCUS_MIN_HOURS || rawHours > DEFOCUS_MAX_HOURS) {
+      res.status(400).json({
+        error: `Please select whole hours between ${DEFOCUS_MIN_HOURS} and ${DEFOCUS_MAX_HOURS} for Defocus for Students.`,
+      });
+      return;
+    }
+    const priceInr = calculateDefocusPriceInr(rawHours);
+    resolvedOrderPlan = {
+      id: 'defocus',
+      name: `Defocus for Students (${rawHours} ${rawHours === 1 ? 'hr' : 'hrs'})`,
+      priceInr,
+      amountPaise: priceInr * 100,
+      days: 0,
+      hours: rawHours,
+      description: `Taskora Defocus — ${rawHours} ${rawHours === 1 ? 'Hour' : 'Hours'} Focus Session`,
+    };
+  } else if (planId === 'custom') {
     const rawCustom = Number(req.body?.customAmountInr);
     if (!Number.isInteger(rawCustom) || rawCustom < CUSTOM_AMOUNT_MIN || rawCustom > CUSTOM_AMOUNT_MAX) {
       res.status(400).json({
@@ -356,6 +554,7 @@ async function handleCreateOrder(req: Request, res: Response): Promise<void> {
           planId: resolvedOrderPlan.id,
           planName: resolvedOrderPlan.name,
           days: String(resolvedOrderPlan.days),
+          hours: resolvedOrderPlan.hours ? String(resolvedOrderPlan.hours) : '',
           customerName,
           customerEmail,
           site: 'taskora.in',
@@ -385,6 +584,33 @@ async function handleCreateOrder(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + HANDOFF_WAIT_MS;
+    const handoffToken = signHandoffToken({
+      orderId: order.id,
+      planId: resolvedOrderPlan.id,
+      amountPaise: resolvedOrderPlan.amountPaise,
+      amountInr: resolvedOrderPlan.priceInr,
+      days: resolvedOrderPlan.days,
+      hours: resolvedOrderPlan.hours,
+      createdAtMs: nowMs,
+      expiresAtMs,
+    });
+
+    const handoffRecord: HandoffRecord = {
+      token: handoffToken,
+      orderId: order.id,
+      planId: resolvedOrderPlan.id,
+      amountInr: resolvedOrderPlan.priceInr,
+      amountPaise: resolvedOrderPlan.amountPaise,
+      currency: 'INR',
+      days: resolvedOrderPlan.days,
+      hours: resolvedOrderPlan.hours,
+      status: 'pending',
+      createdAtMs: nowMs,
+      expiresAtMs,
+    };
+
     pruneOrders();
     pendingOrders.set(order.id, {
       orderId: order.id,
@@ -392,12 +618,16 @@ async function handleCreateOrder(req: Request, res: Response): Promise<void> {
       amountPaise: resolvedOrderPlan.amountPaise,
       priceInr: resolvedOrderPlan.priceInr,
       days: resolvedOrderPlan.days,
+      hours: resolvedOrderPlan.hours,
       currency: 'INR',
       customerEmail,
       customerName,
       receipt,
-      createdAtMs: Date.now(),
+      createdAtMs: nowMs,
+      handoffToken,
     });
+    handoffRecords.set(handoffToken, handoffRecord);
+    orderToHandoffToken.set(order.id, handoffToken);
 
     res.status(200).json({
       orderId: order.id,
@@ -409,8 +639,10 @@ async function handleCreateOrder(req: Request, res: Response): Promise<void> {
         name: resolvedOrderPlan.name,
         priceInr: resolvedOrderPlan.priceInr,
         days: resolvedOrderPlan.days,
+        hours: resolvedOrderPlan.hours ?? null,
         description: resolvedOrderPlan.description,
       },
+      handoff: buildHandoffResponse(handoffRecord),
     });
   } catch (err) {
     console.error('Razorpay order request error:', err instanceof Error ? err.message : 'unknown');
@@ -460,7 +692,9 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
   const resolvedPlanId: PlanId = trackedOrder?.planId ?? fallbackPlan ?? 'pro';
   const expectedAmount =
     trackedOrder?.amountPaise ??
-    (resolvedPlanId === 'custom' ? null : PLAN_CATALOG[resolvedPlanId].amountPaise);
+    (resolvedPlanId === 'custom' || resolvedPlanId === 'defocus'
+      ? null
+      : PLAN_CATALOG[resolvedPlanId].amountPaise);
 
   // Double-check actual payment status & amount directly with Razorpay
   try {
@@ -484,11 +718,16 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
         typeof payment.amount === 'number' &&
         (expectedAmount !== null
           ? payment.amount === expectedAmount
-          : payment.amount >= CUSTOM_AMOUNT_MIN * 100 &&
-            payment.amount <= CUSTOM_AMOUNT_MAX * 100 &&
-            payment.amount % 100 === 0);
+          : resolvedPlanId === 'defocus'
+            ? payment.amount >= DEFOCUS_MIN_HOURS * DEFOCUS_RATE_PER_HOUR_INR * 100 &&
+              payment.amount <= DEFOCUS_MAX_HOURS * DEFOCUS_RATE_PER_HOUR_INR * 100 &&
+              payment.amount % (DEFOCUS_RATE_PER_HOUR_INR * 100) === 0
+            : payment.amount >= CUSTOM_AMOUNT_MIN * 100 &&
+              payment.amount <= CUSTOM_AMOUNT_MAX * 100 &&
+              payment.amount % 100 === 0);
 
       if (payment.order_id !== orderId || payment.currency !== 'INR' || !validAmount) {
+        updateHandoffForOrder(orderId, 'failed', paymentId);
         res.status(400).json({
           verified: false,
           status: 'failed',
@@ -499,13 +738,21 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
 
       const paidInr = Math.round((payment.amount ?? 0) / 100);
       const rawStatus = (payment.status || '').toLowerCase();
+      const hoursAdded =
+        trackedOrder?.hours ??
+        (resolvedPlanId === 'defocus'
+          ? Math.max(1, Math.round(paidInr / DEFOCUS_RATE_PER_HOUR_INR))
+          : null);
       const daysAdded =
         trackedOrder?.days ??
-        (resolvedPlanId === 'custom'
-          ? calculateDaysForCustomAmount(paidInr)
-          : PLAN_CATALOG[resolvedPlanId].days);
+        (resolvedPlanId === 'defocus'
+          ? 0
+          : resolvedPlanId === 'custom'
+            ? calculateDaysForCustomAmount(paidInr)
+            : PLAN_CATALOG[resolvedPlanId].days);
 
       if (rawStatus === 'captured' || rawStatus === 'authorized') {
+        const handoffRec = updateHandoffForOrder(orderId, 'paid', paymentId);
         res.status(200).json({
           verified: true,
           status: 'paid',
@@ -514,11 +761,14 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
           planId: resolvedPlanId,
           amountInr: paidInr,
           daysAdded,
+          hoursAdded,
+          handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
         });
         return;
       }
 
       if (rawStatus === 'failed' || rawStatus === 'refunded') {
+        const handoffRec = updateHandoffForOrder(orderId, 'failed', paymentId);
         res.status(200).json({
           verified: false,
           status: 'failed',
@@ -527,10 +777,13 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
           planId: resolvedPlanId,
           amountInr: paidInr,
           daysAdded: 0,
+          hoursAdded: 0,
+          handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
         });
         return;
       }
 
+      const handoffRec = updateHandoffForOrder(orderId, 'pending', paymentId);
       res.status(200).json({
         verified: true,
         status: 'pending',
@@ -539,6 +792,8 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
         planId: resolvedPlanId,
         amountInr: paidInr,
         daysAdded,
+        hoursAdded,
+        handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
       });
       return;
     }
@@ -549,7 +804,12 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
   // Signature is cryptographically valid; mark pending if status check could not finish
   const fallbackInr =
     trackedOrder?.priceInr ??
-    (resolvedPlanId === 'custom' ? CUSTOM_AMOUNT_MIN : PLAN_CATALOG[resolvedPlanId].priceInr);
+    (resolvedPlanId === 'defocus'
+      ? DEFOCUS_RATE_PER_HOUR_INR
+      : resolvedPlanId === 'custom'
+        ? CUSTOM_AMOUNT_MIN
+        : PLAN_CATALOG[resolvedPlanId].priceInr);
+  const handoffRec = updateHandoffForOrder(orderId, 'pending', paymentId);
   res.status(200).json({
     verified: true,
     status: 'pending',
@@ -559,19 +819,27 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
     amountInr: fallbackInr,
     daysAdded:
       trackedOrder?.days ??
-      (resolvedPlanId === 'custom'
-        ? calculateDaysForCustomAmount(fallbackInr)
-        : PLAN_CATALOG[resolvedPlanId].days),
+      (resolvedPlanId === 'defocus'
+        ? 0
+        : resolvedPlanId === 'custom'
+          ? calculateDaysForCustomAmount(fallbackInr)
+          : PLAN_CATALOG[resolvedPlanId].days),
+    hoursAdded:
+      trackedOrder?.hours ?? (resolvedPlanId === 'defocus' ? 1 : null),
+    handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
   });
 }
 
 app.post('/api/payments/verify', paymentRateLimiter, handleVerifyPayment);
 
-// Mount order and payment processing routes under /api/v1
+// Mount order, payment, and signed handoff routes under /api/v1
 const apiV1Router = createPaymentsApiV1Router({
   getRazorpayCredentials,
   basicAuthHeader,
   pendingOrders,
+  handoffRecords,
+  verifyHandoffToken,
+  buildHandoffResponse,
   handleCreateOrder,
   handleVerifyPayment,
   paymentRateLimiter,

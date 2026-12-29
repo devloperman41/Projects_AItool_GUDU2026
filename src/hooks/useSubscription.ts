@@ -48,6 +48,7 @@ export function useSubscription(uid: string | null, verified: boolean) {
   const recordVerifiedPayment = useCallback(
     async (input: RecordPaymentInput): Promise<SubscriptionRecord | null> => {
       if (!uid || !verified) return null;
+      if (input.planId === 'defocus') return null;
       if (!/^pay_[A-Za-z0-9]{6,32}$/.test(input.paymentId)) return null;
       if (!/^order_[A-Za-z0-9]{6,32}$/.test(input.orderId)) return null;
 
@@ -70,7 +71,9 @@ export function useSubscription(uid: string | null, verified: boolean) {
 
         const basePlan: BasePlanId = isExtensionPlan(input.planId)
           ? (existing?.planId ?? 'starter')
-          : input.planId;
+          : input.planId === 'pro'
+            ? 'pro'
+            : 'starter';
 
         const now = Date.now();
         const baseStartMs =

@@ -61,6 +61,27 @@ export interface PaymentConfigResponse {
   currency: 'INR';
 }
 
+export interface HandoffTokenState {
+  valid: boolean;
+  token: string;
+  success: boolean;
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'invalid';
+  orderId: string;
+  paymentId: string | null;
+  planId: PlanId;
+  amountInr: number;
+  amountPaise: number;
+  currency: 'INR';
+  days: number;
+  hours: number | null;
+  waitTimeSeconds: number;
+  remainingSeconds: number;
+  expired: boolean;
+  createdAt: string;
+  expiresAt: string;
+  expiresAtMs: number;
+}
+
 export interface CreateOrderResponse {
   orderId: string;
   amount: number;
@@ -71,8 +92,10 @@ export interface CreateOrderResponse {
     name: string;
     priceInr: number;
     days: number;
+    hours?: number | null;
     description: string;
   };
+  handoff?: HandoffTokenState;
 }
 
 export interface VerifyPaymentResponse {
@@ -83,6 +106,8 @@ export interface VerifyPaymentResponse {
   planId?: PlanId;
   amountInr?: number;
   daysAdded?: number;
+  hoursAdded?: number | null;
+  handoff?: HandoffTokenState;
   error?: string;
 }
 
@@ -132,6 +157,7 @@ export async function createRazorpayOrder(input: {
   name: string;
   email: string;
   customAmountInr?: number;
+  hours?: number;
 }): Promise<{ ok: true; data: CreateOrderResponse } | { ok: false; code?: string; error: string }> {
   const res = await fetch('/api/payments/create-order', {
     method: 'POST',
@@ -185,6 +211,17 @@ export async function verifyRazorpayPayment(input: {
   }
 
   return payload;
+}
+
+export async function fetchHandoffStatus(token: string): Promise<HandoffTokenState | null> {
+  if (!token) return null;
+  try {
+    const res = await fetch(`/api/v1/handoff/${encodeURIComponent(token)}`, { method: 'GET' });
+    if (!res.ok) return null;
+    return (await res.json()) as HandoffTokenState;
+  } catch {
+    return null;
+  }
 }
 
 export function openRazorpayCheckout(

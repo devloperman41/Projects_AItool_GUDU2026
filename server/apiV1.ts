@@ -8,7 +8,10 @@ export type ApiPlanId =
   | 'extend30'
   | 'tier59'
   | 'tier69'
-  | 'custom';
+  | 'custom'
+  | 'defocus';
+
+export type HandoffStatus = 'pending' | 'paid' | 'failed' | 'expired';
 
 export interface ApiOrderRecord {
   orderId: string;
@@ -16,17 +19,67 @@ export interface ApiOrderRecord {
   amountPaise: number;
   priceInr: number;
   days: number;
+  hours?: number;
   currency: 'INR';
   customerEmail: string;
   customerName: string;
   receipt: string;
   createdAtMs: number;
+  handoffToken?: string;
+}
+
+export interface HandoffRecord {
+  token: string;
+  orderId: string;
+  paymentId?: string;
+  planId: ApiPlanId;
+  amountInr: number;
+  amountPaise: number;
+  currency: 'INR';
+  days: number;
+  hours?: number;
+  status: HandoffStatus;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface HandoffPublicPayload {
+  valid: true;
+  token: string;
+  success: boolean;
+  status: HandoffStatus;
+  orderId: string;
+  paymentId: string | null;
+  planId: ApiPlanId;
+  amountInr: number;
+  amountPaise: number;
+  currency: 'INR';
+  days: number;
+  hours: number | null;
+  waitTimeSeconds: number;
+  remainingSeconds: number;
+  expired: boolean;
+  createdAt: string;
+  expiresAt: string;
+  expiresAtMs: number;
 }
 
 export interface PaymentsApiDeps {
   getRazorpayCredentials: () => { keyId: string; keySecret: string; webhookSecret: string };
   basicAuthHeader: (keyId: string, keySecret: string) => string;
   pendingOrders: Map<string, ApiOrderRecord>;
+  handoffRecords: Map<string, HandoffRecord>;
+  verifyHandoffToken: (rawToken: string) => {
+    orderId: string;
+    planId: ApiPlanId;
+    amountPaise: number;
+    amountInr: number;
+    days: number;
+    hours?: number;
+    createdAtMs: number;
+    expiresAtMs: number;
+  } | null;
+  buildHandoffResponse: (record: HandoffRecord) => HandoffPublicPayload;
   handleCreateOrder: (req: Request, res: Response) => Promise<void>;
   handleVerifyPayment: (req: Request, res: Response) => Promise<void>;
   paymentRateLimiter: (req: Request, res: Response, next: NextFunction) => void;
@@ -103,12 +156,82 @@ function requireServerApiKey(req: Request, res: Response, next: NextFunction): v
 export function createPaymentsApiV1Router(deps: PaymentsApiDeps): Router {
   const router = express.Router();
 
+  async function resolveHandoffStatus(rawToken: string, res: Response): Promise<void> {
+    const token = cleanText(rawToken, 512);
+    const verifiedClaims = deps.verifyHandoffToken(token);
+    if (!verifiedClaims) {
+      res.status(400).json({
+        valid: false,
+        success: false,
+        status: 'invalid',
+        error: 'Invalid or tampered handoff token.',
+      });
+      return;
+    }
+
+    let record = deps.handoffRecords.get(token);
+    if (!record) {
+      record = {
+        token,
+        orderId: verifiedClaims.orderId,
+        planId: verifiedClaims.planId,
+        amountInr: verifiedClaims.amountInr,
+        amountPaise: verifiedClaims.amountPaise,
+        currency: 'INR',
+        days: verifiedClaims.days,
+        hours: verifiedClaims.hours,
+        status: 'pending',
+        createdAtMs: verifiedClaims.createdAtMs,
+        expiresAtMs: verifiedClaims.expiresAtMs,
+      };
+      deps.handoffRecords.set(token, record);
+    }
+
+    // If still pending, check Razorpay live order status so closed-tab payments still confirm
+    if (record.status === 'pending') {
+      const { keyId, keySecret } = deps.getRazorpayCredentials();
+      if (keyId && keySecret) {
+        try {
+          const rzpRes = await fetch(`${RAZORPAY_API_BASE}/orders/${encodeURIComponent(record.orderId)}`, {
+            method: 'GET',
+            headers: { Authorization: deps.basicAuthHeader(keyId, keySecret) },
+          });
+          if (rzpRes.ok) {
+            const order = (await rzpRes.json()) as {
+              status?: string;
+              amount_paid?: number;
+            };
+            const paidAmount = typeof order.amount_paid === 'number' ? order.amount_paid : 0;
+            if ((order.status === 'paid' || paidAmount >= record.amountPaise) && paidAmount >= record.amountPaise) {
+              record.status = 'paid';
+            }
+          }
+        } catch {
+          // Keep current state if transient network error
+        }
+      }
+    }
+
+    res.status(200).json(deps.buildHandoffResponse(record));
+  }
+
   // Order creation & payment verification
   router.options('/payments/orders', applyRestrictedCors);
   router.post('/payments/orders', applyRestrictedCors, deps.paymentRateLimiter, deps.handleCreateOrder);
 
   router.options('/payments/verify', applyRestrictedCors);
   router.post('/payments/verify', applyRestrictedCors, deps.paymentRateLimiter, deps.handleVerifyPayment);
+
+  // Signed checkout handoff token verification (5-minute wait window, zero PII)
+  router.options('/handoff/:token', applyRestrictedCors);
+  router.get('/handoff/:token', applyRestrictedCors, deps.paymentRateLimiter, async (req: Request, res: Response) => {
+    await resolveHandoffStatus(req.params.token, res);
+  });
+
+  router.options('/handoff/verify', applyRestrictedCors);
+  router.post('/handoff/verify', applyRestrictedCors, deps.paymentRateLimiter, async (req: Request, res: Response) => {
+    await resolveHandoffStatus(req.body?.token, res);
+  });
 
   // Server-to-server order & payment status lookup (requires X-API-Key)
   router.options('/orders', applyRestrictedCors);
@@ -133,10 +256,12 @@ export function createPaymentsApiV1Router(deps: PaymentsApiDeps): Router {
         priceInr: item.priceInr,
         amountPaise: item.amountPaise,
         days: item.days,
+        hours: item.hours ?? null,
         currency: item.currency,
         customerName: item.customerName,
         customerEmail: item.customerEmail,
         receipt: item.receipt,
+        handoffToken: item.handoffToken ?? null,
         createdAt: new Date(item.createdAtMs).toISOString(),
       })),
     });
@@ -201,6 +326,7 @@ export function createPaymentsApiV1Router(deps: PaymentsApiDeps): Router {
           receipt: order.receipt,
           attempts: order.attempts,
           notes: order.notes || {},
+          handoffToken: localRecord?.handoffToken ?? null,
           createdAt: typeof order.created_at === 'number' ? new Date(order.created_at * 1000).toISOString() : null,
         },
       });

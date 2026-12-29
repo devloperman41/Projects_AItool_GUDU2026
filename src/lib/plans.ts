@@ -1,9 +1,25 @@
 export type BasePlanId = 'starter' | 'pro';
 export type ExtensionPlanId = 'extend15' | 'extend30' | 'tier59' | 'tier69' | 'custom';
-export type PlanId = BasePlanId | ExtensionPlanId;
+export type DefocusPlanId = 'defocus';
+export type PlanId = BasePlanId | ExtensionPlanId | DefocusPlanId;
 
 export const CUSTOM_AMOUNT_MIN = 10;
 export const CUSTOM_AMOUNT_MAX = 10000;
+
+export const DEFOCUS_RATE_PER_HOUR_INR = 59;
+export const DEFOCUS_MIN_HOURS = 1;
+export const DEFOCUS_MAX_HOURS = 24;
+
+export function calculateDefocusPriceInr(hours: number): number {
+  const safe = Number.isFinite(hours) ? Math.round(hours) : DEFOCUS_MIN_HOURS;
+  const clamped = Math.min(DEFOCUS_MAX_HOURS, Math.max(DEFOCUS_MIN_HOURS, safe));
+  return clamped * DEFOCUS_RATE_PER_HOUR_INR;
+}
+
+export function clampDefocusHours(hours: number): number {
+  if (!Number.isFinite(hours)) return DEFOCUS_MIN_HOURS;
+  return Math.min(DEFOCUS_MAX_HOURS, Math.max(DEFOCUS_MIN_HOURS, Math.round(hours)));
+}
 
 export function calculateDaysForCustomAmount(amountInr: number): number {
   const safe = Number.isFinite(amountInr) ? Math.round(amountInr) : CUSTOM_AMOUNT_MIN;
@@ -22,11 +38,13 @@ export interface BillingPlan {
   tagline: string;
   priceInr: number;
   days: number;
+  hours?: number;
   intervalLabel: string;
   summary: string;
   features: string[];
   highlighted?: boolean;
   isExtension?: boolean;
+  isHourly?: boolean;
 }
 
 export const BILLING_PLANS: BillingPlan[] = [
@@ -145,10 +163,29 @@ export const CUSTOM_PLAN_META: BillingPlan = {
   isExtension: true,
 };
 
+export const DEFOCUS_PLAN_META: BillingPlan = {
+  id: 'defocus',
+  name: 'Defocus for Students',
+  tagline: 'Distraction-free deep focus pass',
+  priceInr: DEFOCUS_RATE_PER_HOUR_INR,
+  days: 0,
+  hours: 1,
+  intervalLabel: 'per hour',
+  summary: 'Book calm, distraction-free study hours at ₹59 per hour with a gentle mindfulness pause if you try to quit early.',
+  features: [
+    'Blocks distracting sites during your study session',
+    'Mindful early-exit pause: answer one honest prompt before stopping',
+    'No ads and private study stats that stay on your device',
+    'Instant session handoff token with a 5-minute confirmation window',
+  ],
+  isHourly: true,
+};
+
 export const ALL_CHECKOUT_OPTIONS: BillingPlan[] = [
   ...BILLING_PLANS,
   ...EXTENSION_PLANS,
   CUSTOM_PLAN_META,
+  DEFOCUS_PLAN_META,
 ];
 
 export function isExtensionPlan(id: PlanId | string | null | undefined): id is ExtensionPlanId {
@@ -164,7 +201,20 @@ export function isExtensionPlan(id: PlanId | string | null | undefined): id is E
 export function getPlanById(
   id: PlanId | string | null | undefined,
   customAmountInr?: number,
+  defocusHours?: number,
 ): BillingPlan {
+  if (id === 'defocus') {
+    const hours = clampDefocusHours(defocusHours ?? 1);
+    const priceInr = calculateDefocusPriceInr(hours);
+    return {
+      ...DEFOCUS_PLAN_META,
+      name: `Defocus for Students (${hours} ${hours === 1 ? 'hr' : 'hrs'})`,
+      priceInr,
+      hours,
+      intervalLabel: `for ${hours} ${hours === 1 ? 'hour' : 'hours'}`,
+      summary: `Calm, distraction-free deep focus pass for ${hours} ${hours === 1 ? 'hour' : 'hours'} at ₹${DEFOCUS_RATE_PER_HOUR_INR}/hr.`,
+    };
+  }
   if (id === 'custom') {
     const amount = clampCustomAmount(customAmountInr ?? CUSTOM_PLAN_META.priceInr);
     const days = calculateDaysForCustomAmount(amount);

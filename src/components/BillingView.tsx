@@ -5,9 +5,14 @@ import {
   BILLING_PLANS,
   CUSTOM_AMOUNT_MAX,
   CUSTOM_AMOUNT_MIN,
+  DEFOCUS_MAX_HOURS,
+  DEFOCUS_MIN_HOURS,
+  DEFOCUS_RATE_PER_HOUR_INR,
   EXTENSION_PLANS,
   calculateDaysForCustomAmount,
+  calculateDefocusPriceInr,
   clampCustomAmount,
+  clampDefocusHours,
   type PlanId,
 } from '../lib/plans';
 import type { PublicPage, SubscriptionRecord } from '../lib/types';
@@ -19,7 +24,7 @@ interface BillingViewProps {
   loading: boolean;
   isActive: boolean;
   daysRemaining: number;
-  onSelectPlan: (planId: PlanId, customAmountInr?: number) => void;
+  onSelectPlan: (planId: PlanId, customAmountInr?: number, defocusHours?: number) => void;
   onNavigatePublic: (page: PublicPage) => void;
 }
 
@@ -39,6 +44,16 @@ export function BillingView({
     parsedCustom <= CUSTOM_AMOUNT_MAX;
   const safeCustomAmount = clampCustomAmount(parsedCustom);
   const customDays = calculateDaysForCustomAmount(safeCustomAmount);
+
+  const [defocusHoursInput, setDefocusHoursInput] = useState('1');
+  const parsedDefocusHours = Number(defocusHoursInput);
+  const defocusValid =
+    Number.isFinite(parsedDefocusHours) &&
+    Number.isInteger(parsedDefocusHours) &&
+    parsedDefocusHours >= DEFOCUS_MIN_HOURS &&
+    parsedDefocusHours <= DEFOCUS_MAX_HOURS;
+  const safeDefocusHours = clampDefocusHours(parsedDefocusHours);
+  const defocusPrice = calculateDefocusPriceInr(safeDefocusHours);
 
   const baseExpiryMs =
     subscription && subscription.paidUntilMs > Date.now()
@@ -259,6 +274,70 @@ export function BillingView({
               Enter a whole amount between ₹{CUSTOM_AMOUNT_MIN} and ₹{CUSTOM_AMOUNT_MAX.toLocaleString('en-IN')}.
             </p>
           )}
+        </div>
+
+        {/* Defocus for Students (₹59/hour) */}
+        <div className="bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-7">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-1.5 max-w-md">
+              <h4 className="text-base font-semibold text-[#14161D]">
+                Defocus for Students — ₹{DEFOCUS_RATE_PER_HOUR_INR} / hour
+              </h4>
+              <p className="text-xs text-[#6E7485] leading-relaxed">
+                Calm, distraction-free study hours with a mindful exit pause and a shareable 5-minute handoff token.
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {[1, 2, 3, 4, 6].map((hr) => (
+                  <button
+                    key={hr}
+                    type="button"
+                    onClick={() => setDefocusHoursInput(String(hr))}
+                    className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md transition-colors cursor-pointer ${
+                      safeDefocusHours === hr && defocusValid
+                        ? 'bg-[#14161D] text-white'
+                        : 'bg-[#F2F2F6] text-[#525766] hover:text-[#14161D]'
+                    }`}
+                  >
+                    {hr}h
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4 shrink-0">
+              <div>
+                <label htmlFor="billing-defocus-hrs" className="block text-xs font-medium text-[#525766] mb-1.5">
+                  Hours ({DEFOCUS_MIN_HOURS}–{DEFOCUS_MAX_HOURS})
+                </label>
+                <input
+                  id="billing-defocus-hrs"
+                  type="number"
+                  min={DEFOCUS_MIN_HOURS}
+                  max={DEFOCUS_MAX_HOURS}
+                  step={1}
+                  value={defocusHoursInput}
+                  onChange={(e) => setDefocusHoursInput(e.target.value)}
+                  className="w-24 px-3 py-2.5 text-sm font-mono tabular-nums border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none"
+                />
+              </div>
+
+              <div className="text-left sm:text-right min-w-[100px]">
+                <p className="text-xs text-[#6E7485]">Total</p>
+                <p className="font-mono tabular-nums text-xl font-semibold text-[#5B3FF6]">
+                  ₹{defocusPrice}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={!defocusValid}
+                onClick={() => onSelectPlan('defocus', undefined, safeDefocusHours)}
+                className="px-5 py-2.5 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                Book {safeDefocusHours} {safeDefocusHours === 1 ? 'hr' : 'hrs'}
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 

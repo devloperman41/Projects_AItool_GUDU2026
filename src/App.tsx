@@ -17,20 +17,29 @@ import { Logo } from './components/Logo';
 import { useTaskoraData } from './hooks/useTaskoraData';
 import { useSubscription } from './hooks/useSubscription';
 import { useFocusTimer, type CompletedSessionPayload } from './hooks/useFocusTimer';
-import { calculateDaysForCustomAmount, clampCustomAmount, type PlanId } from './lib/plans';
+import {
+  calculateDaysForCustomAmount,
+  clampCustomAmount,
+  clampDefocusHours,
+  type PlanId,
+} from './lib/plans';
+import type { HandoffTokenState } from './lib/razorpay';
 import type { AppView, Project, PublicPage } from './lib/types';
 
 function readInitialRoute(): {
   page: PublicPage;
   plan: PlanId;
   customAmountInr: number;
+  defocusHours: number;
   paymentRef?: string;
 } {
   const params = new URLSearchParams(window.location.search);
   const paymentParam = (params.get('payment') || '').toLowerCase();
   const planParam = (params.get('plan') || '').toLowerCase();
   const amountParam = Number(params.get('amount') || 59);
+  const hoursParam = Number(params.get('hours') || 1);
   const customAmountInr = clampCustomAmount(amountParam);
+  const defocusHours = clampDefocusHours(hoursParam);
   const paymentRef = params.get('ref') || params.get('payment_id') || undefined;
   const plan: PlanId =
     planParam === 'starter' ||
@@ -38,14 +47,15 @@ function readInitialRoute(): {
     planParam === 'extend30' ||
     planParam === 'tier59' ||
     planParam === 'tier69' ||
-    planParam === 'custom'
+    planParam === 'custom' ||
+    planParam === 'defocus'
       ? planParam
       : 'pro';
 
-  if (paymentParam === 'success') return { page: 'payment-success', plan, customAmountInr, paymentRef };
-  if (paymentParam === 'pending') return { page: 'payment-pending', plan, customAmountInr, paymentRef };
+  if (paymentParam === 'success') return { page: 'payment-success', plan, customAmountInr, defocusHours, paymentRef };
+  if (paymentParam === 'pending') return { page: 'payment-pending', plan, customAmountInr, defocusHours, paymentRef };
   if (paymentParam === 'failed' || paymentParam === 'cancelled') {
-    return { page: 'payment-failed', plan, customAmountInr, paymentRef };
+    return { page: 'payment-failed', plan, customAmountInr, defocusHours, paymentRef };
   }
 
   const hash = window.location.hash.replace('#', '').toLowerCase();
@@ -61,9 +71,9 @@ function readInitialRoute(): {
     hash === 'payment-pending' ||
     hash === 'payment-failed'
   ) {
-    return { page: hash, plan, customAmountInr, paymentRef };
+    return { page: hash, plan, customAmountInr, defocusHours, paymentRef };
   }
-  return { page: 'landing', plan, customAmountInr, paymentRef };
+  return { page: 'landing', plan, customAmountInr, defocusHours, paymentRef };
 }
 
 function TaskoraRouter() {
@@ -82,6 +92,8 @@ function TaskoraRouter() {
   const [publicPage, setPublicPage] = useState<PublicPage>(initialRoute.page);
   const [selectedPlan, setSelectedPlan] = useState<PlanId>(initialRoute.plan);
   const [customAmountInr, setCustomAmountInr] = useState<number>(initialRoute.customAmountInr);
+  const [defocusHours, setDefocusHours] = useState<number>(initialRoute.defocusHours);
+  const [handoffState, setHandoffState] = useState<HandoffTokenState | null>(null);
   const [paymentRef, setPaymentRef] = useState<string | undefined>(initialRoute.paymentRef);
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -115,6 +127,7 @@ function TaskoraRouter() {
       setPublicPage(next.page);
       setSelectedPlan(next.plan);
       setCustomAmountInr(next.customAmountInr);
+      setDefocusHours(next.defocusHours);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -279,19 +292,26 @@ function TaskoraRouter() {
     navigatePublic('auth');
   };
 
-  const handleSelectPlan = (planId: PlanId, nextCustomAmount?: number) => {
+  const handleSelectPlan = (planId: PlanId, nextCustomAmount?: number, nextDefocusHours?: number) => {
     setSelectedPlan(planId);
     if (typeof nextCustomAmount === 'number') {
       setCustomAmountInr(clampCustomAmount(nextCustomAmount));
     }
+    if (typeof nextDefocusHours === 'number') {
+      setDefocusHours(clampDefocusHours(nextDefocusHours));
+    }
+    setHandoffState(null);
     setPaymentRef(undefined);
     navigatePublic('checkout');
   };
 
-  const handleChangePlan = (planId: PlanId, nextCustomAmount?: number) => {
+  const handleChangePlan = (planId: PlanId, nextCustomAmount?: number, nextDefocusHours?: number) => {
     setSelectedPlan(planId);
     if (typeof nextCustomAmount === 'number') {
       setCustomAmountInr(clampCustomAmount(nextCustomAmount));
+    }
+    if (typeof nextDefocusHours === 'number') {
+      setDefocusHours(clampDefocusHours(nextDefocusHours));
     }
   };
 
@@ -305,8 +325,15 @@ function TaskoraRouter() {
       if (details?.amountInr && planId === 'custom') {
         setCustomAmountInr(clampCustomAmount(details.amountInr));
       }
+      if (details?.hoursAdded && planId === 'defocus') {
+        setDefocusHours(clampDefocusHours(details.hoursAdded));
+      }
+      if (details?.handoff) {
+        setHandoffState(details.handoff);
+      }
       if (
         status === 'payment-success' &&
+        planId !== 'defocus' &&
         verifiedUid &&
         details?.paymentId &&
         details?.orderId
@@ -354,11 +381,14 @@ function TaskoraRouter() {
       if (planId === 'custom') {
         query.set('amount', String(details?.amountInr ?? customAmountInr));
       }
+      if (planId === 'defocus') {
+        query.set('hours', String(details?.hoursAdded ?? defocusHours));
+      }
       if (ref) query.set('ref', ref);
       window.history.replaceState(null, '', `${window.location.pathname}?${query.toString()}#${status}`);
       window.scrollTo({ top: 0 });
     },
-    [verifiedUid, customAmountInr, recordVerifiedPayment],
+    [verifiedUid, customAmountInr, defocusHours, recordVerifiedPayment],
   );
 
   // Pre-payment handoff screen
@@ -367,6 +397,7 @@ function TaskoraRouter() {
       <CheckoutHandoff
         planId={selectedPlan}
         customAmountInr={customAmountInr}
+        defocusHours={defocusHours}
         initialName={profile?.displayName || user?.displayName || ''}
         initialEmail={profile?.email || user?.email || ''}
         paidUntilMs={subscription?.paidUntilMs}
@@ -395,8 +426,12 @@ function TaskoraRouter() {
         status={publicPage}
         planId={selectedPlan}
         customAmountInr={customAmountInr}
+        defocusHours={defocusHours}
         paymentRef={paymentRef}
         paidUntilMs={subscription?.paidUntilMs}
+        handoff={handoffState}
+        onHandoffUpdate={setHandoffState}
+        onStatusChange={(next) => setPublicPage(next)}
         onNavigate={navigatePublic}
         onExtendPlan={handleSelectPlan}
         onOpenWorkspace={() => {
