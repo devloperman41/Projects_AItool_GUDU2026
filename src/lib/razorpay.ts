@@ -59,6 +59,8 @@ export interface PaymentConfigResponse {
   configured: boolean;
   keyId: string | null;
   currency: 'INR';
+  handoffWaitSeconds?: number;
+  workerReturnUrl?: string;
 }
 
 export interface HandoffTokenState {
@@ -108,6 +110,7 @@ export interface VerifyPaymentResponse {
   daysAdded?: number;
   hoursAdded?: number | null;
   handoff?: HandoffTokenState;
+  returnUrl?: string;
   error?: string;
 }
 

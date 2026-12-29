@@ -40,6 +40,20 @@ import {
 import type { PublicPage } from '../lib/types';
 
 const DAY_MS = 86_400_000;
+const WORKER_RETURN_ORIGIN = 'https://paymine456.watchbinge59.workers.dev';
+
+function buildSafeWorkerReturnUrl(handoff: HandoffTokenState, statusOverride?: string): string {
+  const url = new URL(`${WORKER_RETURN_ORIGIN}/`);
+  const effectiveStatus = statusOverride || handoff.status;
+  url.searchParams.set('token', handoff.token);
+  url.searchParams.set('status', effectiveStatus);
+  url.searchParams.set('success', String(effectiveStatus === 'paid'));
+  url.searchParams.set('amountInr', String(handoff.amountInr));
+  url.searchParams.set('orderId', handoff.orderId);
+  if (handoff.paymentId) url.searchParams.set('paymentId', handoff.paymentId);
+  if (handoff.hours !== null) url.searchParams.set('hours', String(handoff.hours));
+  return url.toString();
+}
 
 function formatCountdown(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -57,6 +71,7 @@ export interface VerifiedPaymentDetails {
   daysAdded?: number;
   hoursAdded?: number | null;
   handoff?: HandoffTokenState;
+  returnUrl?: string;
 }
 
 interface CheckoutHandoffProps {
@@ -261,6 +276,7 @@ export function CheckoutHandoff({
                       daysAdded: verified.daysAdded ?? orderRes.data.plan.days,
                       hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
                       handoff: nextHandoff,
+                      returnUrl: verified.returnUrl,
                     },
                   );
                 } else if (verified.status === 'pending') {
@@ -274,6 +290,7 @@ export function CheckoutHandoff({
                       amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
                       hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
                       handoff: nextHandoff,
+                      returnUrl: verified.returnUrl,
                     },
                   );
                 } else {
@@ -287,6 +304,7 @@ export function CheckoutHandoff({
                       amountInr: verified.amountInr ?? orderRes.data.plan.priceInr,
                       hoursAdded: verified.hoursAdded ?? orderRes.data.plan.hours ?? null,
                       handoff: nextHandoff,
+                      returnUrl: verified.returnUrl,
                     },
                   );
                 }
@@ -882,11 +900,26 @@ export function PaymentStatusHandoff({
 }: PaymentStatusHandoffProps) {
   const plan = getPlanById(planId, customAmountInr, defocusHours);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [redirectCancelled, setRedirectCancelled] = useState(false);
+  const [redirectCountdown, setRedirectCountdown] = useState(5);
   const [waitRemaining, setWaitRemaining] = useState<number>(() => {
     if (!handoff) return 0;
     if (handoff.status === 'paid') return 0;
     return Math.max(0, Math.ceil((handoff.expiresAtMs - Date.now()) / 1000));
   });
+
+  const resolvedReturnUrl = handoff
+    ? buildSafeWorkerReturnUrl(
+        handoff,
+        status === 'payment-success'
+          ? 'paid'
+          : status === 'payment-failed'
+            ? handoff.expired
+              ? 'expired'
+              : 'failed'
+            : 'pending',
+      )
+    : null;
 
   useEffect(() => {
     if (!handoff) return;
@@ -923,6 +956,29 @@ export function PaymentStatusHandoff({
       window.clearInterval(id);
     };
   }, [status, handoff?.token, onHandoffUpdate, onStatusChange]);
+
+  // Automatically return to the configured partner destination once payment status settles
+  useEffect(() => {
+    if (
+      !resolvedReturnUrl ||
+      redirectCancelled ||
+      status === 'payment-pending'
+    ) {
+      return;
+    }
+    setRedirectCountdown(5);
+    const interval = window.setInterval(() => {
+      setRedirectCountdown((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          window.location.assign(resolvedReturnUrl);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [resolvedReturnUrl, redirectCancelled, status]);
 
   return (
     <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
@@ -1080,6 +1136,34 @@ export function PaymentStatusHandoff({
               <p className="text-[11px] text-[#6E7485]">
                 Status: {status === 'payment-success' ? 'Success' : status === 'payment-pending' ? 'Waiting (up to 5 minutes)' : 'Not completed'} · Amount: ₹{handoff.amountInr}.00
               </p>
+              {resolvedReturnUrl && (
+                <div className="pt-2 border-t border-[#E6E7EE] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#525766]">
+                    {status === 'payment-pending'
+                      ? 'You can continue back once confirmed.'
+                      : redirectCancelled
+                        ? 'Auto-return paused.'
+                        : `Returning automatically in ${redirectCountdown}s…`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {status !== 'payment-pending' && !redirectCancelled && (
+                      <button
+                        type="button"
+                        onClick={() => setRedirectCancelled(true)}
+                        className="text-[11px] text-[#6E7485] hover:text-[#14161D] underline underline-offset-2 cursor-pointer"
+                      >
+                        Stay here
+                      </button>
+                    )}
+                    <a
+                      href={resolvedReturnUrl}
+                      className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors"
+                    >
+                      Continue back now
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

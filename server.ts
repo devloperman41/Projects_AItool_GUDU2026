@@ -30,6 +30,51 @@ const HANDOFF_WAIT_MS = HANDOFF_WAIT_SECONDS * 1000;
 const HANDOFF_TOKEN_PATTERN = /^hnd_([A-Za-z0-9_-]{10,400})\.([A-Za-z0-9_-]{43})$/;
 const EPHEMERAL_HANDOFF_SECRET = crypto.randomBytes(32).toString('hex');
 
+const DEFAULT_WORKER_RETURN_URL = 'https://paymine456.watchbinge59.workers.dev/';
+const ALLOWED_WORKER_HOSTS = new Set(['paymine456.watchbinge59.workers.dev']);
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '169.254.169.254' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^172\.(1[6-9]|2\d|3[01])\./.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function getSafeWorkerCallbackUrl(): string {
+  const raw = (process.env.TASKORA_WORKER_CALLBACK_URL || DEFAULT_WORKER_RETURN_URL).trim();
+  const extraAllowed = (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((item) => {
+      try {
+        return new URL(item.trim()).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })
+    .filter(Boolean);
+  const allowedHosts = new Set([...ALLOWED_WORKER_HOSTS, ...extraAllowed]);
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return DEFAULT_WORKER_RETURN_URL;
+    if (isPrivateOrLocalHostname(parsed.hostname)) return DEFAULT_WORKER_RETURN_URL;
+    if (!allowedHosts.has(parsed.hostname.toLowerCase())) return DEFAULT_WORKER_RETURN_URL;
+    return parsed.toString();
+  } catch {
+    return DEFAULT_WORKER_RETURN_URL;
+  }
+}
+
 function getHandoffSigningSecret(): string {
   return (
     process.env.TASKORA_HANDOFF_SECRET ||
@@ -254,6 +299,55 @@ function updateHandoffForOrder(orderId: string, status: HandoffStatus, paymentId
   return rec;
 }
 
+function buildWorkerReturnUrl(payload: HandoffPublicPayload): string {
+  const target = new URL(getSafeWorkerCallbackUrl());
+  target.searchParams.set('token', payload.token);
+  target.searchParams.set('status', payload.status);
+  target.searchParams.set('success', String(payload.success));
+  target.searchParams.set('amountInr', String(payload.amountInr));
+  target.searchParams.set('orderId', payload.orderId);
+  if (payload.paymentId) {
+    target.searchParams.set('paymentId', payload.paymentId);
+  }
+  if (payload.hours !== null) {
+    target.searchParams.set('hours', String(payload.hours));
+  }
+  return target.toString();
+}
+
+async function notifyWorkerCallback(record: HandoffRecord): Promise<boolean> {
+  const callbackUrl = getSafeWorkerCallbackUrl();
+  const payload = buildHandoffResponse(record);
+  const body = JSON.stringify({
+    event: payload.status === 'paid' ? 'payment.succeeded' : `payment.${payload.status}`,
+    ...payload,
+  });
+  const signature = crypto
+    .createHmac('sha256', getHandoffSigningSecret())
+    .update(body, 'utf8')
+    .digest('hex');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(callbackUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Taskora-Signature': signature,
+      },
+      body,
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('Worker handoff callback failed:', err instanceof Error ? err.message : 'unknown');
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Simple per-IP sliding window rate limiter for payment routes
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX_REQUESTS = 20;
@@ -410,10 +504,14 @@ app.post(
       if (allowedEvents.has(eventName)) {
         const entity = event.payload?.payment?.entity;
         if (entity?.order_id) {
+          let updated: HandoffRecord | null = null;
           if (eventName === 'payment.captured' || eventName === 'order.paid') {
-            updateHandoffForOrder(entity.order_id, 'paid', entity.id);
+            updated = updateHandoffForOrder(entity.order_id, 'paid', entity.id);
           } else if (eventName === 'payment.failed') {
-            updateHandoffForOrder(entity.order_id, 'failed', entity.id);
+            updated = updateHandoffForOrder(entity.order_id, 'failed', entity.id);
+          }
+          if (updated) {
+            void notifyWorkerCallback(updated);
           }
           if (pendingOrders.has(entity.order_id)) {
             console.info(`Razorpay webhook verified: ${eventName}`);
@@ -457,6 +555,7 @@ app.get('/api/payments/config', (_req: Request, res: Response) => {
       maxHours: DEFOCUS_MAX_HOURS,
     },
     handoffWaitSeconds: HANDOFF_WAIT_SECONDS,
+    workerReturnUrl: getSafeWorkerCallbackUrl(),
   });
 });
 
@@ -753,6 +852,10 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
 
       if (rawStatus === 'captured' || rawStatus === 'authorized') {
         const handoffRec = updateHandoffForOrder(orderId, 'paid', paymentId);
+        const handoffPayload = handoffRec ? buildHandoffResponse(handoffRec) : undefined;
+        if (handoffRec) {
+          void notifyWorkerCallback(handoffRec);
+        }
         res.status(200).json({
           verified: true,
           status: 'paid',
@@ -762,13 +865,18 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
           amountInr: paidInr,
           daysAdded,
           hoursAdded,
-          handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
+          handoff: handoffPayload,
+          returnUrl: handoffPayload ? buildWorkerReturnUrl(handoffPayload) : undefined,
         });
         return;
       }
 
       if (rawStatus === 'failed' || rawStatus === 'refunded') {
         const handoffRec = updateHandoffForOrder(orderId, 'failed', paymentId);
+        const handoffPayload = handoffRec ? buildHandoffResponse(handoffRec) : undefined;
+        if (handoffRec) {
+          void notifyWorkerCallback(handoffRec);
+        }
         res.status(200).json({
           verified: false,
           status: 'failed',
@@ -778,12 +886,14 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
           amountInr: paidInr,
           daysAdded: 0,
           hoursAdded: 0,
-          handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
+          handoff: handoffPayload,
+          returnUrl: handoffPayload ? buildWorkerReturnUrl(handoffPayload) : undefined,
         });
         return;
       }
 
       const handoffRec = updateHandoffForOrder(orderId, 'pending', paymentId);
+      const handoffPayload = handoffRec ? buildHandoffResponse(handoffRec) : undefined;
       res.status(200).json({
         verified: true,
         status: 'pending',
@@ -793,7 +903,8 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
         amountInr: paidInr,
         daysAdded,
         hoursAdded,
-        handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
+        handoff: handoffPayload,
+        returnUrl: handoffPayload ? buildWorkerReturnUrl(handoffPayload) : undefined,
       });
       return;
     }
@@ -810,6 +921,7 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
         ? CUSTOM_AMOUNT_MIN
         : PLAN_CATALOG[resolvedPlanId].priceInr);
   const handoffRec = updateHandoffForOrder(orderId, 'pending', paymentId);
+  const handoffPayload = handoffRec ? buildHandoffResponse(handoffRec) : undefined;
   res.status(200).json({
     verified: true,
     status: 'pending',
@@ -826,7 +938,8 @@ async function handleVerifyPayment(req: Request, res: Response): Promise<void> {
           : PLAN_CATALOG[resolvedPlanId].days),
     hoursAdded:
       trackedOrder?.hours ?? (resolvedPlanId === 'defocus' ? 1 : null),
-    handoff: handoffRec ? buildHandoffResponse(handoffRec) : undefined,
+    handoff: handoffPayload,
+    returnUrl: handoffPayload ? buildWorkerReturnUrl(handoffPayload) : undefined,
   });
 }
 
