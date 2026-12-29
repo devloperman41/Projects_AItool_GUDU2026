@@ -2,17 +2,17 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
 import {
   AlertCircle,
-  ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Loader2,
-  Lock,
   Mail,
-  ShieldCheck,
+  X,
 } from 'lucide-react';
-import { Logo } from './Logo';
 import {
   BILLING_PLANS,
   CUSTOM_AMOUNT_MAX,
@@ -60,6 +60,16 @@ function formatCountdown(seconds: number): string {
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatTimeWindow(hours: number): string {
+  const start = new Date();
+  start.setMinutes(0, 0, 0);
+  if (start.getTime() < Date.now()) {
+    start.setHours(start.getHours() + 1);
+  }
+  const end = new Date(start.getTime() + hours * 3_600_000);
+  return `${format(start, 'h:mm a')} – ${format(end, 'h:mm a')}`;
 }
 
 type PaymentStatusPage = 'payment-success' | 'payment-pending' | 'payment-failed';
@@ -136,6 +146,59 @@ export function CheckoutHandoff({
   const [activeHandoff, setActiveHandoff] = useState<HandoffTokenState | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number>(300);
+  const [showPlanPicker, setShowPlanPicker] = useState(false);
+  const [checkingConfirmation, setCheckingConfirmation] = useState(false);
+  const [confirmationNote, setConfirmationNote] = useState('');
+  const [confirmationTone, setConfirmationTone] = useState<'error' | 'success'>('error');
+
+  const handleCheckConfirmation = async () => {
+    if (checkingConfirmation || busyState !== 'idle') return;
+    if (!activeHandoff?.token) {
+      setConfirmationTone('error');
+      setConfirmationNote('Open the payment window first, then check confirmation here.');
+      return;
+    }
+
+    setCheckingConfirmation(true);
+    setError('');
+    try {
+      const latest = await fetchHandoffStatus(activeHandoff.token);
+      if (!latest) {
+        setConfirmationTone('error');
+        setConfirmationNote('Payment has not been confirmed yet. Wait a moment, then check again.');
+        return;
+      }
+
+      setActiveHandoff(latest);
+      if (latest.status === 'paid') {
+        setConfirmationTone('success');
+        setConfirmationNote('Payment confirmed. Opening your confirmation…');
+        onPaymentResult('payment-success', latest.planId ?? plan.id, latest.paymentId ?? undefined, {
+          orderId: latest.orderId,
+          paymentId: latest.paymentId ?? undefined,
+          amountInr: latest.amountInr,
+          daysAdded: plan.isHourly ? undefined : plan.days,
+          hoursAdded: latest.hours ?? (plan.isHourly ? effectiveHours : null),
+          handoff: latest,
+          returnUrl: buildSafeWorkerReturnUrl(latest, 'paid'),
+        });
+      } else if (latest.status === 'failed') {
+        setConfirmationTone('error');
+        setConfirmationNote('This payment was not completed. You can open the payment window to try again.');
+      } else if (latest.status === 'expired' || latest.expired) {
+        setConfirmationTone('error');
+        setConfirmationNote('The 5-minute confirmation window has expired. Please start a new payment.');
+      } else {
+        setConfirmationTone('error');
+        setConfirmationNote('Payment has not been confirmed yet. Wait a moment, then check again.');
+      }
+    } catch {
+      setConfirmationTone('error');
+      setConfirmationNote('Could not check confirmation right now. Wait a moment, then check again.');
+    } finally {
+      setCheckingConfirmation(false);
+    }
+  };
 
   useEffect(() => {
     if (!activeHandoff) return;
@@ -351,142 +414,225 @@ export function CheckoutHandoff({
     }
   };
 
+  const displayDate = format(new Date(), 'EEE, MMM d');
+  const displaySlotOrDuration = plan.isHourly
+    ? formatTimeWindow(plan.hours ?? effectiveHours)
+    : plan.isExtension
+      ? `+${plan.days} days`
+      : `${plan.days} days`;
+
   return (
-    <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
-      <header className="bg-white border-b border-[#E6E7EE]">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#0B0912] text-white flex items-center justify-center p-4 sm:p-6 relative overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.14),transparent_55%),radial-gradient(ellipse_at_bottom,rgba(247,37,133,0.08),transparent_55%)]"
+      />
+
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="relative z-10 w-full max-w-[468px] bg-[#120F1B] border border-[#2A263A] rounded-[28px] p-6 sm:p-8 shadow-2xl shadow-black/60 space-y-6"
+      >
+        {/* Eyebrow + Close */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-[#8B5CF6]">
+              Confirm Booking
+            </p>
+            <h1 className="text-[26px] sm:text-[30px] font-semibold tracking-[-0.025em] leading-[1.12] text-white">
+              Complete payment to confirm your booking.
+            </h1>
+          </div>
           <button
             type="button"
             onClick={() => onNavigate('landing')}
-            className="cursor-pointer flex items-center whitespace-nowrap shrink-0"
-            aria-label="Taskora Home"
+            aria-label="Back to plans"
+            className="mt-0.5 p-2 rounded-full text-[#8A8FA6] hover:text-white hover:bg-[#1E1A2D] transition-colors cursor-pointer shrink-0"
           >
-            <Logo size="md" />
+            <X className="w-4 h-4" />
           </button>
-          <div className="flex items-center gap-2 text-xs text-[#525766] whitespace-nowrap shrink-0">
-            <Lock className="w-3.5 h-3.5 text-[#15803D]" />
-            <span>Secure checkout via Razorpay</span>
+        </div>
+
+        {/* Summary Card */}
+        <div className="bg-[#181624] border border-[#2A263A] rounded-[20px] px-5 divide-y divide-[#282438]">
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              Date
+            </span>
+            <span className="text-[15px] font-semibold text-white">
+              {displayDate}
+            </span>
+          </div>
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              {plan.isHourly ? 'Time' : 'Duration'}
+            </span>
+            <span className="text-[15px] font-semibold text-white tabular-nums text-right">
+              {displaySlotOrDuration}
+            </span>
+          </div>
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              Amount
+            </span>
+            <span className="text-[22px] font-semibold text-[#F2D28B] tabular-nums leading-none">
+              ₹{plan.priceInr}
+            </span>
           </div>
         </div>
-      </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-10 md:py-14">
-        <button
-          type="button"
-          onClick={() => onNavigate('landing')}
-          className="inline-flex items-center gap-2 text-sm text-[#525766] hover:text-[#14161D] mb-7 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to plans
-        </button>
+        {/* Compact Option Switcher Toggle */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="text-[#8A8FA6]">
+              Taskora <span className="text-white font-medium">{plan.name}</span>
+              {!plan.isHourly && (
+                <span className="text-[#6E748C]"> · valid until {projectedExpiryLabel}</span>
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={busyState !== 'idle'}
+              onClick={() => setShowPlanPicker((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[#A78BFA] hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {showPlanPicker ? 'Hide options' : 'Change'}
+              {showPlanPicker ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left: Customer details & agreement before payment */}
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="lg:col-span-7 bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-8 space-y-6"
-          >
-            <div>
-              <p className="text-xs font-medium text-[#6E7485] mb-1.5">Step 1 of 2 · Before payment</p>
-              <h1 className="text-2xl font-bold tracking-tight text-[#14161D]">
-                Review your details
-              </h1>
-              <p className="text-sm text-[#525766] mt-1">
-                Confirm your name, receipt email, and plan before continuing to Razorpay&apos;s secure payment window.
-              </p>
-            </div>
-
-            {/* Plan & Extension Switcher */}
-            <div className="space-y-4">
-              <div>
-                <span className="block text-xs font-medium text-[#525766] mb-2">30-day plans</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {BILLING_PLANS.map((item) => {
-                    const active = item.id === plan.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={busyState !== 'idle'}
-                        onClick={() => {
-                          onChangePlan(item.id);
-                          setGatewayPendingNotice(false);
-                          setError('');
-                        }}
-                        className={`text-left p-4 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
-                          active
-                            ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
-                            : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[#14161D]">{item.name}</span>
-                          <span className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
-                            ₹{item.priceInr}
-                            <span className="font-sans text-xs font-normal text-[#6E7485]">/30d</span>
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#6E7485] mt-1">{item.tagline}</p>
-                      </button>
-                    );
-                  })}
+          {showPlanPicker && (
+            <div className="bg-[#181624] border border-[#2A263A] rounded-2xl p-4 space-y-3.5">
+              {/* Defocus for Students (₹59 / hour) */}
+              <div
+                onClick={() => {
+                  if (plan.id !== 'defocus' && busyState === 'idle') {
+                    onChangePlan('defocus', undefined, effectiveHours);
+                  }
+                }}
+                className={`p-3 rounded-xl border transition-colors ${
+                  plan.id === 'defocus'
+                    ? 'border-[#8B5CF6] bg-[#8B5CF6]/10'
+                    : 'border-[#2A263A] bg-[#13101D] hover:border-[#413A59]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-white">Defocus for Students</p>
+                    <p className="text-[11px] text-[#8A8FA6]">
+                      ₹{DEFOCUS_RATE_PER_HOUR_INR}/hr ({DEFOCUS_MIN_HOURS}–{DEFOCUS_MAX_HOURS} hrs)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      aria-label="Defocus study hours"
+                      type="number"
+                      min={DEFOCUS_MIN_HOURS}
+                      max={DEFOCUS_MAX_HOURS}
+                      step={1}
+                      disabled={busyState !== 'idle'}
+                      value={hoursInput}
+                      onFocus={() => onChangePlan('defocus', undefined, effectiveHours)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setHoursInput(raw);
+                        setGatewayPendingNotice(false);
+                        setError('');
+                        const num = Number(raw);
+                        if (Number.isInteger(num) && num >= DEFOCUS_MIN_HOURS && num <= DEFOCUS_MAX_HOURS) {
+                          onChangePlan('defocus', undefined, num);
+                        } else {
+                          onChangePlan('defocus');
+                        }
+                      }}
+                      className="w-16 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white bg-[#0E0B16] border border-[#322D46] rounded-lg focus:border-[#8B5CF6] outline-none disabled:opacity-60"
+                    />
+                    <span className="text-xs font-semibold text-[#F2D28B] tabular-nums min-w-[44px] text-right">
+                      ₹{defocusPrice}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <span className="block text-xs font-medium text-[#525766] mb-2">Add more days anytime</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {EXTENSION_PLANS.map((item) => {
-                    const active = item.id === plan.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={busyState !== 'idle'}
-                        onClick={() => {
-                          onChangePlan(item.id);
-                          setGatewayPendingNotice(false);
-                          setError('');
-                        }}
-                        className={`text-left p-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
-                          active
-                            ? 'border-[#5B3FF6] bg-[#F2EFFF]/50'
-                            : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
-                        }`}
-                      >
-                        <div className="font-mono tabular-nums text-sm font-semibold text-[#14161D]">
-                          ₹{item.priceInr}
-                        </div>
-                        <p className="text-[11px] text-[#525766] mt-0.5">+{item.days} days</p>
-                      </button>
-                    );
-                  })}
-                </div>
+              {/* 30-day plans */}
+              <div className="grid grid-cols-2 gap-2">
+                {BILLING_PLANS.map((item) => {
+                  const active = item.id === plan.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={busyState !== 'idle'}
+                      onClick={() => {
+                        onChangePlan(item.id);
+                        setGatewayPendingNotice(false);
+                        setError('');
+                      }}
+                      className={`text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                        active
+                          ? 'border-[#8B5CF6] bg-[#8B5CF6]/10'
+                          : 'border-[#2A263A] bg-[#13101D] hover:border-[#413A59]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold text-white">{item.name}</span>
+                        <span className="text-xs font-semibold text-[#F2D28B] tabular-nums">₹{item.priceInr}</span>
+                      </div>
+                      <p className="text-[11px] text-[#8A8FA6] mt-0.5">30 days</p>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Custom Amount Option with Live Days Display */}
+              {/* Extensions */}
+              <div className="grid grid-cols-4 gap-2">
+                {EXTENSION_PLANS.map((item) => {
+                  const active = item.id === plan.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={busyState !== 'idle'}
+                      onClick={() => {
+                        onChangePlan(item.id);
+                        setGatewayPendingNotice(false);
+                        setError('');
+                      }}
+                      className={`text-center px-2 py-2 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                        active
+                          ? 'border-[#8B5CF6] bg-[#8B5CF6]/10'
+                          : 'border-[#2A263A] bg-[#13101D] hover:border-[#413A59]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-white tabular-nums">₹{item.priceInr}</div>
+                      <p className="text-[10px] text-[#8A8FA6]">+{item.days}d</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom amount */}
               <div
                 onClick={() => {
                   if (plan.id !== 'custom' && busyState === 'idle') {
                     onChangePlan('custom', effectiveCustomAmount);
                   }
                 }}
-                className={`p-4 rounded-xl border transition-colors ${
+                className={`p-3 rounded-xl border transition-colors ${
                   plan.id === 'custom'
-                    ? 'border-[#5B3FF6] bg-[#F2EFFF]/40'
-                    : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
+                    ? 'border-[#8B5CF6] bg-[#8B5CF6]/10'
+                    : 'border-[#2A263A] bg-[#13101D] hover:border-[#413A59]'
                 }`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-semibold text-[#14161D]">Custom amount</p>
-                    <p className="text-xs text-[#6E7485]">
-                      Enter ₹{CUSTOM_AMOUNT_MIN}–₹{CUSTOM_AMOUNT_MAX.toLocaleString('en-IN')} · ₹50 = 30 days
+                    <p className="text-xs font-semibold text-white">Custom amount</p>
+                    <p className="text-[11px] text-[#8A8FA6]">
+                      ₹{CUSTOM_AMOUNT_MIN}–₹{CUSTOM_AMOUNT_MAX.toLocaleString('en-IN')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#6E7485]">₹</span>
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-[#8A8FA6]">₹</span>
                       <input
                         aria-label="Custom amount in INR"
                         type="number"
@@ -508,363 +654,221 @@ export function CheckoutHandoff({
                             onChangePlan('custom');
                           }
                         }}
-                        className="w-28 pl-7 pr-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
+                        className="w-24 pl-6 pr-2 py-1.5 text-xs font-mono tabular-nums text-white bg-[#0E0B16] border border-[#322D46] rounded-lg focus:border-[#8B5CF6] outline-none disabled:opacity-60"
                       />
                     </div>
-                    <div className="text-right min-w-[76px]">
-                      <p className="font-mono tabular-nums text-sm font-semibold text-[#15803D]">
-                        +{customDays}d
-                      </p>
-                      <p className="text-[11px] text-[#6E7485]">added</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Defocus for Students (₹59 / hour) */}
-              <div
-                onClick={() => {
-                  if (plan.id !== 'defocus' && busyState === 'idle') {
-                    onChangePlan('defocus', undefined, effectiveHours);
-                  }
-                }}
-                className={`p-4 rounded-xl border transition-colors ${
-                  plan.id === 'defocus'
-                    ? 'border-[#5B3FF6] bg-[#F2EFFF]/40'
-                    : 'border-[#E6E7EE] bg-white hover:border-[#D4D6E0]'
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-[#14161D]">Defocus for Students</p>
-                    <p className="text-xs text-[#6E7485]">
-                      Distraction-free study pass · ₹{DEFOCUS_RATE_PER_HOUR_INR}/hr ({DEFOCUS_MIN_HOURS}–{DEFOCUS_MAX_HOURS} hrs)
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        aria-label="Defocus study hours"
-                        type="number"
-                        min={DEFOCUS_MIN_HOURS}
-                        max={DEFOCUS_MAX_HOURS}
-                        step={1}
-                        disabled={busyState !== 'idle'}
-                        value={hoursInput}
-                        onFocus={() => onChangePlan('defocus', undefined, effectiveHours)}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setHoursInput(raw);
-                          setGatewayPendingNotice(false);
-                          setError('');
-                          const num = Number(raw);
-                          if (Number.isInteger(num) && num >= DEFOCUS_MIN_HOURS && num <= DEFOCUS_MAX_HOURS) {
-                            onChangePlan('defocus', undefined, num);
-                          } else {
-                            onChangePlan('defocus');
-                          }
-                        }}
-                        className="w-20 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
-                      />
-                      <span className="text-xs text-[#6E7485]">hr</span>
-                    </div>
-                    <div className="text-right min-w-[76px]">
-                      <p className="font-mono tabular-nums text-sm font-semibold text-[#5B3FF6]">
-                        ₹{defocusPrice}
-                      </p>
-                      <p className="text-[11px] text-[#6E7485]">total</p>
-                    </div>
+                    <span className="text-xs font-semibold text-[#4ADE80] tabular-nums min-w-[38px] text-right">
+                      +{customDays}d
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
+          )}
+        </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="checkout-name" className="block text-xs font-medium text-[#525766] mb-1.5">
-                  Full name
-                </label>
-                <input
-                  id="checkout-name"
-                  type="text"
-                  required
-                  maxLength={100}
-                  disabled={busyState !== 'idle'}
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setGatewayPendingNotice(false);
-                  }}
-                  placeholder="Aarav Mehta"
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="checkout-email" className="block text-xs font-medium text-[#525766] mb-1.5">
-                  Email for receipt &amp; access
-                </label>
-                <input
-                  id="checkout-email"
-                  type="email"
-                  required
-                  maxLength={160}
-                  disabled={busyState !== 'idle'}
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    setGatewayPendingNotice(false);
-                  }}
-                  placeholder="you@domain.com"
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D4D6E0] rounded-lg focus:border-[#5B3FF6] outline-none disabled:opacity-60"
-                />
-              </div>
-            </div>
-
-            <label className="flex items-start gap-3 text-xs text-[#525766] leading-relaxed cursor-pointer pt-1">
+        {/* Receipt details */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="checkout-name" className="block text-[11px] font-medium tracking-[0.06em] uppercase text-[#8A8FA6] mb-1.5">
+                Full name
+              </label>
               <input
-                type="checkbox"
-                checked={acceptedPolicies}
+                id="checkout-name"
+                type="text"
+                required
+                maxLength={100}
                 disabled={busyState !== 'idle'}
+                value={name}
                 onChange={(e) => {
-                  setAcceptedPolicies(e.target.checked);
-                  setError('');
+                  setName(e.target.value);
+                  setGatewayPendingNotice(false);
                 }}
-                className="w-4 h-4 mt-0.5 accent-[#5B3FF6] rounded shrink-0 cursor-pointer"
+                placeholder="Aarav Mehta"
+                className="w-full px-3.5 py-2.5 text-sm text-white placeholder-[#5B5F75] bg-[#181624] border border-[#2A263A] rounded-xl focus:border-[#8B5CF6] outline-none disabled:opacity-60"
               />
-              <span>
-                I agree to Taskora&apos;s{' '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('terms')}
-                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
-                >
-                  Terms &amp; Conditions
-                </button>
-                ,{' '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('privacy')}
-                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
-                >
-                  Privacy Policy
-                </button>
-                ,{' '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('delivery')}
-                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
-                >
-                  Digital Delivery Policy
-                </button>
-                , and{' '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('refunds')}
-                  className="text-[#5B3FF6] underline underline-offset-2 cursor-pointer"
-                >
-                  Cancellation &amp; Refund Policy
-                </button>
-                .
-              </span>
-            </label>
-
-            {error && (
-              <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-4 py-3">
-                {error}
-              </p>
-            )}
-
-            {gatewayPendingNotice && (
-              <div className="bg-[#F2EFFF] border border-[#D8D0FF] rounded-xl p-4 space-y-2.5">
-                <p className="text-sm font-semibold text-[#14161D]">
-                  Ready for Razorpay handoff
-                </p>
-                <p className="text-xs text-[#525766] leading-relaxed">
-                  Online card, UPI, and netbanking checkout for <strong>{plan.name} (₹{plan.priceInr}/month)</strong>{' '}
-                  is completing final activation with Razorpay. To start right away or receive a direct payment link,
-                  email{' '}
-                  <a
-                    href={`mailto:support@taskora.in?subject=${encodeURIComponent(`Taskora ${plan.name} Plan Activation`)}&body=${encodeURIComponent(`Name: ${name}\nEmail: ${email}\nPlan: ${plan.name} (Rs. ${plan.priceInr}/month)`)}`}
-                    className="text-[#5B3FF6] font-medium underline underline-offset-2"
-                  >
-                    support@taskora.in
-                  </a>
-                  .
-                </p>
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={onOpenWorkspace}
-                    className="text-xs font-medium text-[#14161D] underline underline-offset-4 cursor-pointer"
-                  >
-                    Open workspace
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('payment-success')}
-                    className="text-xs font-medium text-[#5B3FF6] underline underline-offset-4 cursor-pointer"
-                  >
-                    View after-payment screen
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={busyState !== 'idle'}
-              className="w-full py-3 px-5 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
-            >
-              {busyState !== 'idle' && <Loader2 className="w-4 h-4 animate-spin" />}
-              {busyState === 'verifying'
-                ? 'Confirming your payment…'
-                : busyState === 'starting'
-                  ? 'Opening Razorpay…'
-                  : `Pay ₹${plan.priceInr} securely with Razorpay`}
-            </button>
-
-            <p className="text-xs text-[#6E7485] flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0" />
-              <span>
-                You will be guided to Razorpay to pay via UPI, cards, netbanking, or wallets. Taskora never stores
-                your card number or banking password.
-              </span>
-            </p>
-          </form>
-
-          {/* Right: Calm order summary */}
-          <aside className="lg:col-span-5 bg-white border border-[#E6E7EE] rounded-2xl p-6 sm:p-7 space-y-6">
-            <div>
-              <p className="text-xs font-medium text-[#6E7485] mb-1">Order summary</p>
-              <h2 className="text-lg font-semibold text-[#14161D]">
-                Taskora {plan.name}
-              </h2>
-              <p className="text-xs text-[#525766] mt-1 leading-relaxed">{plan.summary}</p>
             </div>
-
-            <div className="space-y-2.5 text-sm border-y border-[#E6E7EE] py-5">
-              <div className="flex items-center justify-between text-[#525766]">
-                <span>Duration</span>
-                <span className="text-[#14161D]">
-                  {plan.isHourly
-                    ? `${plan.hours ?? effectiveHours} ${(plan.hours ?? effectiveHours) === 1 ? 'hour' : 'hours'} focus pass`
-                    : plan.isExtension
-                      ? `Adds ${plan.days} more days`
-                      : `${plan.days} days`}
-                </span>
-              </div>
-              {!plan.isHourly && (
-                <div className="flex items-center justify-between text-[#525766]">
-                  <span>Access valid until</span>
-                  <span className="text-[#14161D] font-medium">{projectedExpiryLabel}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between text-[#525766]">
-                <span>Confirmation window</span>
-                <span className="text-[#14161D]">5 minutes</span>
-              </div>
-              <div className="flex items-center justify-between text-[#525766]">
-                <span>Delivery</span>
-                <span className="text-[#14161D]">Instant online access</span>
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-[#F2F2F6] font-semibold text-[#14161D]">
-                <span>Total due today</span>
-                <span className="font-mono tabular-nums text-lg">₹{plan.priceInr}.00</span>
-              </div>
-            </div>
-
-            {activeHandoff && (
-              <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-[#14161D]">Handoff token</span>
-                  <span className="font-mono tabular-nums text-[#5B3FF6]">
-                    Wait {formatCountdown(remainingSec)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 text-[11px] font-mono bg-white border border-[#D4D6E0] rounded-lg px-2.5 py-1.5 text-[#14161D] truncate">
-                    {activeHandoff.token}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(activeHandoff.token);
-                      setCopiedToken(true);
-                      window.setTimeout(() => setCopiedToken(false), 2000);
-                    }}
-                    className="p-1.5 text-[#525766] hover:text-[#14161D] bg-white border border-[#D4D6E0] rounded-lg cursor-pointer shrink-0"
-                    aria-label="Copy handoff token"
-                  >
-                    {copiedToken ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-            )}
 
             <div>
-              <p className="text-xs font-medium text-[#6E7485] mb-3">What happens next</p>
-              <ol className="space-y-2.5 text-xs text-[#525766] leading-relaxed">
-                <li>1. Review your order and continue to Razorpay&apos;s secure payment screen.</li>
-                <li>2. Choose UPI, card, netbanking, or wallet and approve the payment.</li>
-                <li>3. Return immediately to Taskora with your receipt and instant workspace access.</li>
-              </ol>
+              <label htmlFor="checkout-email" className="block text-[11px] font-medium tracking-[0.06em] uppercase text-[#8A8FA6] mb-1.5">
+                Receipt email
+              </label>
+              <input
+                id="checkout-email"
+                type="email"
+                required
+                maxLength={160}
+                disabled={busyState !== 'idle'}
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setGatewayPendingNotice(false);
+                }}
+                placeholder="you@domain.com"
+                className="w-full px-3.5 py-2.5 text-sm text-white placeholder-[#5B5F75] bg-[#181624] border border-[#2A263A] rounded-xl focus:border-[#8B5CF6] outline-none disabled:opacity-60"
+              />
             </div>
-
-            <div className="pt-4 border-t border-[#E6E7EE] text-xs text-[#6E7485] space-y-2">
-              <p className="font-medium text-[#525766]">After-payment screens</p>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('payment-success')}
-                  className="text-[#15803D] hover:underline cursor-pointer"
-                >
-                  Confirmed
-                </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('payment-pending')}
-                  className="text-[#B45309] hover:underline cursor-pointer"
-                >
-                  Processing
-                </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('payment-failed')}
-                  className="text-[#B91C1C] hover:underline cursor-pointer"
-                >
-                  Not completed
-                </button>
-              </div>
-            </div>
-          </aside>
-        </div>
-      </main>
-
-      <footer className="border-t border-[#E6E7EE] bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6E7485]">
-          <span>© 2026 Taskora · taskora.in</span>
-          <div className="flex flex-wrap items-center gap-5">
-            <button type="button" onClick={() => onNavigate('terms')} className="hover:text-[#14161D] cursor-pointer">
-              Terms
-            </button>
-            <button type="button" onClick={() => onNavigate('privacy')} className="hover:text-[#14161D] cursor-pointer">
-              Privacy
-            </button>
-            <button type="button" onClick={() => onNavigate('refunds')} className="hover:text-[#14161D] cursor-pointer">
-              Refund Policy
-            </button>
-            <button type="button" onClick={() => onNavigate('delivery')} className="hover:text-[#14161D] cursor-pointer">
-              Delivery
-            </button>
-            <button type="button" onClick={() => onNavigate('contact')} className="hover:text-[#14161D] cursor-pointer">
-              Contact Us
-            </button>
           </div>
+
+          <label className="flex items-start gap-2.5 text-[11px] text-[#8A8FA6] leading-relaxed cursor-pointer">
+            <input
+              type="checkbox"
+              checked={acceptedPolicies}
+              disabled={busyState !== 'idle'}
+              onChange={(e) => {
+                setAcceptedPolicies(e.target.checked);
+                setError('');
+              }}
+              className="w-3.5 h-3.5 mt-0.5 accent-[#F72585] rounded shrink-0 cursor-pointer"
+            />
+            <span>
+              I agree to Taskora&apos;s{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('terms')}
+                className="text-[#C4B5FD] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                Terms
+              </button>
+              ,{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('privacy')}
+                className="text-[#C4B5FD] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                Privacy
+              </button>
+              ,{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('delivery')}
+                className="text-[#C4B5FD] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                Delivery
+              </button>
+              , and{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('refunds')}
+                className="text-[#C4B5FD] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                Refund Policy
+              </button>
+              .
+            </span>
+          </label>
         </div>
-      </footer>
+
+        {/* Hold & Confirmation Explainer */}
+        <p className="text-[13px] text-[#9A9FB5] leading-relaxed">
+          Your selected booking is held for 5 minutes. The secure payment window opens while this summary stays here. We confirm payment before issuing your confirmation token.
+        </p>
+
+        {/* Active Handoff Token Strip */}
+        {activeHandoff && (
+          <div className="bg-[#181624] border border-[#2A263A] rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#8A8FA6] font-medium">Confirmation token</span>
+              <span className="font-mono tabular-nums text-[#F2D28B]">
+                Hold {formatCountdown(remainingSec)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-[11px] font-mono bg-[#0E0B16] border border-[#2A263A] rounded-lg px-2.5 py-1.5 text-white truncate">
+                {activeHandoff.token}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(activeHandoff.token);
+                  setCopiedToken(true);
+                  window.setTimeout(() => setCopiedToken(false), 2000);
+                }}
+                className="p-1.5 text-[#9A9FB5] hover:text-white bg-[#0E0B16] border border-[#322D46] rounded-lg cursor-pointer shrink-0"
+                aria-label="Copy confirmation token"
+              >
+                {copiedToken ? <Check className="w-3.5 h-3.5 text-[#4ADE80]" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Gateway Pending Notice */}
+        {gatewayPendingNotice && (
+          <div className="bg-[#181624] border border-[#3B3054] rounded-2xl p-4 space-y-2">
+            <p className="text-xs font-semibold text-white">Online checkout finalizing</p>
+            <p className="text-xs text-[#9A9FB5] leading-relaxed">
+              Payment for <strong>{plan.name} (₹{plan.priceInr})</strong> is completing final activation. To start right away, email{' '}
+              <a
+                href={`mailto:support@taskora.in?subject=${encodeURIComponent(`Taskora ${plan.name} Plan Activation`)}&body=${encodeURIComponent(`Name: ${name}\nEmail: ${email}\nPlan: ${plan.name} (Rs. ${plan.priceInr})`)}`}
+                className="text-[#C4B5FD] underline underline-offset-2"
+              >
+                support@taskora.in
+              </a>
+              .
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={onOpenWorkspace}
+                className="text-xs font-medium text-white underline underline-offset-4 cursor-pointer"
+              >
+                Open workspace
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('payment-success')}
+                className="text-xs font-medium text-[#C4B5FD] underline underline-offset-4 cursor-pointer"
+              >
+                View confirmation screen
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Status / Validation Feedback */}
+        {(error || confirmationNote) && (
+          <p
+            className={`text-[13px] leading-snug ${
+              !error && confirmationTone === 'success' ? 'text-[#4ADE80]' : 'text-[#F08080]'
+            }`}
+          >
+            {error || confirmationNote}
+          </p>
+        )}
+
+        {/* Action Pills */}
+        <div className="space-y-3 pt-0.5">
+          <button
+            type="submit"
+            disabled={busyState !== 'idle'}
+            className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#F72585] hover:bg-[#E01E84] rounded-full transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+          >
+            {busyState !== 'idle' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : null}
+            <span>
+              {busyState === 'verifying'
+                ? 'Confirming payment…'
+                : busyState === 'starting'
+                  ? 'Opening payment window…'
+                  : 'Open payment window'}
+            </span>
+            {busyState === 'idle' && <ArrowRight className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            disabled={checkingConfirmation || busyState !== 'idle'}
+            onClick={() => void handleCheckConfirmation()}
+            className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#1B1928] hover:bg-[#232033] border border-[#322D46] hover:border-[#4A4366] rounded-full transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+          >
+            {checkingConfirmation && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{checkingConfirmation ? 'Checking payment…' : 'Check payment confirmation'}</span>
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -902,11 +906,38 @@ export function PaymentStatusHandoff({
   const [copiedToken, setCopiedToken] = useState(false);
   const [redirectCancelled, setRedirectCancelled] = useState(false);
   const [redirectCountdown, setRedirectCountdown] = useState(5);
+  const [checkingConfirmation, setCheckingConfirmation] = useState(false);
+  const [confirmationNote, setConfirmationNote] = useState('');
   const [waitRemaining, setWaitRemaining] = useState<number>(() => {
     if (!handoff) return 0;
     if (handoff.status === 'paid') return 0;
     return Math.max(0, Math.ceil((handoff.expiresAtMs - Date.now()) / 1000));
   });
+
+  const handleManualCheck = async () => {
+    if (checkingConfirmation || !handoff?.token) return;
+    setCheckingConfirmation(true);
+    setConfirmationNote('');
+    try {
+      const latest = await fetchHandoffStatus(handoff.token);
+      if (!latest) {
+        setConfirmationNote('Payment has not been confirmed yet. Wait a moment, then check again.');
+        return;
+      }
+      onHandoffUpdate?.(latest);
+      if (latest.status === 'paid') {
+        onStatusChange?.('payment-success');
+      } else if (latest.status === 'failed' || latest.status === 'expired') {
+        onStatusChange?.('payment-failed');
+      } else {
+        setConfirmationNote('Payment has not been confirmed yet. Wait a moment, then check again.');
+      }
+    } catch {
+      setConfirmationNote('Could not check confirmation right now. Wait a moment, then check again.');
+    } finally {
+      setCheckingConfirmation(false);
+    }
+  };
 
   const resolvedReturnUrl = handoff
     ? buildSafeWorkerReturnUrl(
@@ -980,307 +1011,309 @@ export function PaymentStatusHandoff({
     return () => window.clearInterval(interval);
   }, [resolvedReturnUrl, redirectCancelled, status]);
 
+  const statusEyebrow =
+    status === 'payment-success'
+      ? 'Payment Confirmed'
+      : status === 'payment-pending'
+        ? 'Confirming Payment'
+        : 'Payment Not Completed';
+  const statusEyebrowColor =
+    status === 'payment-success'
+      ? 'text-[#4ADE80]'
+      : status === 'payment-pending'
+        ? 'text-[#F2D28B]'
+        : 'text-[#F08080]';
+
+  const statusHeadline =
+    status === 'payment-success'
+      ? 'Your booking is confirmed.'
+      : status === 'payment-pending'
+        ? 'Waiting for payment confirmation.'
+        : 'Payment was not completed.';
+
   return (
-    <div className="min-h-screen bg-[#F8F8FA] text-[#14161D] flex flex-col">
-      <header className="bg-white border-b border-[#E6E7EE]">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#0B0912] text-white flex items-center justify-center p-4 sm:p-6 relative overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.14),transparent_55%),radial-gradient(ellipse_at_bottom,rgba(247,37,133,0.08),transparent_55%)]"
+      />
+
+      <div className="relative z-10 w-full max-w-[468px] bg-[#120F1B] border border-[#2A263A] rounded-[28px] p-6 sm:p-8 shadow-2xl shadow-black/60 space-y-6">
+        {/* Eyebrow + icon + close */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              {status === 'payment-success' && <CheckCircle2 className="w-4 h-4 text-[#4ADE80]" />}
+              {status === 'payment-pending' && <Clock className="w-4 h-4 text-[#F2D28B]" />}
+              {status === 'payment-failed' && <AlertCircle className="w-4 h-4 text-[#F08080]" />}
+              <p className={`text-[11px] font-semibold tracking-[0.2em] uppercase ${statusEyebrowColor}`}>
+                {statusEyebrow}
+              </p>
+            </div>
+            <h1 className="text-[26px] sm:text-[30px] font-semibold tracking-[-0.025em] leading-[1.12] text-white">
+              {statusHeadline}
+            </h1>
+          </div>
           <button
             type="button"
             onClick={() => onNavigate('landing')}
-            className="cursor-pointer flex items-center whitespace-nowrap shrink-0"
-            aria-label="Taskora Home"
+            aria-label="Back to home"
+            className="mt-0.5 p-2 rounded-full text-[#8A8FA6] hover:text-white hover:bg-[#1E1A2D] transition-colors cursor-pointer shrink-0"
           >
-            <Logo size="md" />
+            <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Summary Card */}
+        <div className="bg-[#181624] border border-[#2A263A] rounded-[20px] px-5 divide-y divide-[#282438]">
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              Date
+            </span>
+            <span className="text-[15px] font-semibold text-white">
+              {format(new Date(), 'EEE, MMM d')}
+            </span>
+          </div>
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              {plan.isHourly ? 'Time' : 'Option'}
+            </span>
+            <span className="text-[15px] font-semibold text-white tabular-nums text-right">
+              {plan.isHourly
+                ? formatTimeWindow(plan.hours ?? defocusHours ?? 1)
+                : `${plan.name} · ${plan.days} days`}
+            </span>
+          </div>
+          <div className="py-4 flex items-center justify-between gap-4">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+              Amount
+            </span>
+            <span className="text-[22px] font-semibold text-[#F2D28B] tabular-nums leading-none">
+              ₹{handoff?.amountInr ?? plan.priceInr}
+            </span>
+          </div>
+          {paidUntilMs && status === 'payment-success' && !plan.isHourly && (
+            <div className="py-3.5 flex items-center justify-between gap-4">
+              <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+                Valid until
+              </span>
+              <span className="text-sm font-semibold text-[#4ADE80]">
+                {format(paidUntilMs, 'd MMM yyyy')}
+              </span>
+            </div>
+          )}
+          {paymentRef && (
+            <div className="py-3.5 flex items-center justify-between gap-4">
+              <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-[#8A8FA6]">
+                Reference
+              </span>
+              <span className="text-xs font-mono text-white truncate max-w-[200px]">
+                {paymentRef}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Status explainer */}
+        <p className="text-[13px] text-[#9A9FB5] leading-relaxed">
+          {status === 'payment-success' && (
+            <>
+              Thank you for choosing <span className="text-white font-medium">Taskora {plan.name}</span>. Your access is active right away and your receipt is sent to your email.
+            </>
+          )}
+          {status === 'payment-pending' && (
+            <>
+              Your bank or UPI app is still finalizing this transaction. Please hold for up to 5 minutes and avoid paying twice.
+            </>
+          )}
+          {status === 'payment-failed' && (
+            <>
+              This payment was cancelled or could not go through. No access has been activated. Any deducted amount is returned within <span className="text-white font-medium">5 to 7 business days</span>.
+            </>
+          )}
+        </p>
+
+        {/* Handoff Token Strip */}
+        {handoff && (
+          <div className="bg-[#181624] border border-[#2A263A] rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#8A8FA6] font-medium">Confirmation token</span>
+              <span
+                className={`font-mono tabular-nums font-medium ${
+                  status === 'payment-success'
+                    ? 'text-[#4ADE80]'
+                    : status === 'payment-failed'
+                      ? 'text-[#F08080]'
+                      : 'text-[#F2D28B]'
+                }`}
+              >
+                {status === 'payment-success'
+                  ? 'Confirmed'
+                  : waitRemaining > 0
+                    ? `Hold ${formatCountdown(waitRemaining)}`
+                    : 'Window expired'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-[11px] font-mono bg-[#0E0B16] border border-[#2A263A] rounded-lg px-2.5 py-2 text-white truncate">
+                {handoff.token}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(handoff.token);
+                  setCopiedToken(true);
+                  window.setTimeout(() => setCopiedToken(false), 2000);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-[#0E0B16] border border-[#322D46] hover:border-[#4A4366] rounded-lg cursor-pointer shrink-0"
+              >
+                {copiedToken ? <Check className="w-3.5 h-3.5 text-[#4ADE80]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedToken ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            {resolvedReturnUrl && (
+              <div className="pt-2 border-t border-[#282438] flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[#8A8FA6]">
+                  {status === 'payment-pending'
+                    ? 'Auto-return starts once confirmed.'
+                    : redirectCancelled
+                      ? 'Auto-return paused.'
+                      : `Returning in ${redirectCountdown}s…`}
+                </span>
+                {status !== 'payment-pending' && !redirectCancelled && (
+                  <button
+                    type="button"
+                    onClick={() => setRedirectCancelled(true)}
+                    className="text-[#C4B5FD] hover:text-white underline underline-offset-2 cursor-pointer"
+                  >
+                    Stay here
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inline check feedback */}
+        {confirmationNote && (
+          <p className="text-[13px] text-[#F08080] leading-snug">{confirmationNote}</p>
+        )}
+
+        {/* Action Pills */}
+        <div className="space-y-3">
+          {resolvedReturnUrl && status !== 'payment-pending' ? (
+            <a
+              href={resolvedReturnUrl}
+              className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#F72585] hover:bg-[#E01E84] rounded-full transition-colors inline-flex items-center justify-center gap-2"
+            >
+              <span>Continue back now</span>
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          ) : status === 'payment-failed' ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('checkout')}
+              className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#F72585] hover:bg-[#E01E84] rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>Try payment again</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenWorkspace}
+              className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#F72585] hover:bg-[#E01E84] rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>Open my workspace</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+
+          {status === 'payment-pending' && handoff ? (
+            <button
+              type="button"
+              disabled={checkingConfirmation}
+              onClick={() => void handleManualCheck()}
+              className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#1B1928] hover:bg-[#232033] border border-[#322D46] hover:border-[#4A4366] rounded-full transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+            >
+              {checkingConfirmation && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{checkingConfirmation ? 'Checking payment…' : 'Check payment confirmation'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={status === 'payment-success' ? onOpenWorkspace : () => onNavigate('contact')}
+              className="w-full py-3.5 px-6 text-[15px] font-semibold text-white bg-[#1B1928] hover:bg-[#232033] border border-[#322D46] hover:border-[#4A4366] rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              {status === 'payment-success' ? (
+                <span>Open my workspace</span>
+              ) : (
+                <>
+                  <Mail className="w-4 h-4" />
+                  <span>Contact support</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Optional quick extensions on success */}
+        {status === 'payment-success' && (
+          <div className="pt-2 border-t border-[#282438] space-y-2.5">
+            <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8A8FA6]">
+              Add more days anytime
+            </p>
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => onExtendPlan('extend15')}
+                className="py-2 px-2 text-xs font-medium text-white bg-[#181624] border border-[#2A263A] hover:border-[#4A4366] rounded-xl transition-colors cursor-pointer tabular-nums"
+              >
+                ₹29 · +15d
+              </button>
+              <button
+                type="button"
+                onClick={() => onExtendPlan('extend30')}
+                className="py-2 px-2 text-xs font-medium text-white bg-[#181624] border border-[#2A263A] hover:border-[#4A4366] rounded-xl transition-colors cursor-pointer tabular-nums"
+              >
+                ₹50 · +30d
+              </button>
+              <button
+                type="button"
+                onClick={() => onExtendPlan('tier59')}
+                className="py-2 px-2 text-xs font-medium text-white bg-[#181624] border border-[#2A263A] hover:border-[#4A4366] rounded-xl transition-colors cursor-pointer tabular-nums"
+              >
+                ₹59 · +35d
+              </button>
+              <button
+                type="button"
+                onClick={() => onExtendPlan('tier69')}
+                className="py-2 px-2 text-xs font-medium text-[#F2D28B] bg-[#181624] border border-[#3B3054] hover:border-[#8B5CF6] rounded-xl transition-colors cursor-pointer tabular-nums"
+              >
+                ₹69 · +41d
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Footer links */}
+        <div className="pt-1 flex items-center justify-between gap-3 text-[11px] text-[#6E748C]">
           <button
             type="button"
             onClick={() => onNavigate('contact')}
-            className="text-xs font-medium text-[#525766] hover:text-[#14161D] cursor-pointer whitespace-nowrap shrink-0"
+            className="hover:text-white cursor-pointer"
           >
             Need help?
           </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('refunds')}
+            className="hover:text-white underline underline-offset-2 cursor-pointer"
+          >
+            Refund policy
+          </button>
         </div>
-      </header>
-
-      <main className="flex-1 flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-lg bg-white border border-[#E6E7EE] rounded-2xl p-8 sm:p-10 space-y-6">
-          {status === 'payment-success' && (
-            <>
-              <div className="w-12 h-12 rounded-2xl bg-[#F0FDF4] text-[#15803D] flex items-center justify-center">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[#15803D] mb-1.5">Step 2 of 2 · After payment</p>
-                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
-                  Payment confirmed
-                </h1>
-                <p className="text-sm text-[#525766] leading-relaxed">
-                  Thank you for subscribing to <strong>Taskora {plan.name}</strong>. Your access is delivered digitally
-                  right away, and Razorpay sends a payment receipt to your registered email address.
-                </p>
-              </div>
-            </>
-          )}
-
-          {status === 'payment-pending' && (
-            <>
-              <div className="w-12 h-12 rounded-2xl bg-[#FFFBEB] text-[#B45309] flex items-center justify-center">
-                <Clock className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[#B45309] mb-1.5">Step 2 of 2 · After payment</p>
-                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
-                  Confirming your payment
-                </h1>
-                <p className="text-sm text-[#525766] leading-relaxed">
-                  Your bank or UPI app is still finalizing this transaction. Please wait a few minutes and avoid making
-                  a second payment. You will receive an email receipt as soon as confirmation completes.
-                </p>
-              </div>
-            </>
-          )}
-
-          {status === 'payment-failed' && (
-            <>
-              <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] text-[#B91C1C] flex items-center justify-center">
-                <AlertCircle className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-[#B91C1C] mb-1.5">Step 2 of 2 · After payment</p>
-                <h1 className="text-2xl font-bold tracking-tight text-[#14161D] mb-2">
-                  Payment not completed
-                </h1>
-                <p className="text-sm text-[#525766] leading-relaxed">
-                  This payment was cancelled or could not go through. No subscription has been activated. If an amount
-                  was deducted by your bank or UPI app, it is automatically returned within{' '}
-                  <strong>5 to 7 business days</strong>.
-                </p>
-              </div>
-            </>
-          )}
-
-          <div className="border-y border-[#E6E7EE] py-4 space-y-2 text-sm">
-            <div className="flex items-center justify-between text-[#525766]">
-              <span>Service</span>
-              <span className="text-[#14161D] font-medium">Taskora (taskora.in)</span>
-            </div>
-            <div className="flex items-center justify-between text-[#525766]">
-              <span>Option</span>
-              <span className="text-[#14161D] font-medium">
-                {plan.isHourly
-                  ? `${plan.name}`
-                  : `${plan.name} · ${plan.days} days`}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[#525766]">
-              <span>Amount</span>
-              <span className="font-mono tabular-nums text-[#14161D] font-semibold">
-                ₹{handoff?.amountInr ?? plan.priceInr}.00
-              </span>
-            </div>
-            {paidUntilMs && status === 'payment-success' && !plan.isHourly && (
-              <div className="flex items-center justify-between text-[#525766]">
-                <span>Valid until</span>
-                <span className="text-[#15803D] font-medium">{format(paidUntilMs, 'd MMM yyyy')}</span>
-              </div>
-            )}
-            {paymentRef && (
-              <div className="flex items-center justify-between text-[#525766]">
-                <span>Payment reference</span>
-                <span className="font-mono text-xs text-[#14161D]">{paymentRef}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between text-[#525766]">
-              <span>Delivery</span>
-              <span className="text-[#14161D]">Instant online access</span>
-            </div>
-          </div>
-
-          {handoff && (
-            <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-[#14161D]">Checkout handoff token</span>
-                <span
-                  className={`font-mono tabular-nums font-medium ${
-                    status === 'payment-success'
-                      ? 'text-[#15803D]'
-                      : status === 'payment-failed'
-                        ? 'text-[#B91C1C]'
-                        : 'text-[#B45309]'
-                  }`}
-                >
-                  {status === 'payment-success'
-                    ? 'Confirmed'
-                    : waitRemaining > 0
-                      ? `Wait ${formatCountdown(waitRemaining)}`
-                      : 'Window expired'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 text-[11px] font-mono bg-white border border-[#D4D6E0] rounded-lg px-2.5 py-2 text-[#14161D] truncate">
-                  {handoff.token}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(handoff.token);
-                    setCopiedToken(true);
-                    window.setTimeout(() => setCopiedToken(false), 2000);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg cursor-pointer shrink-0"
-                >
-                  {copiedToken ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedToken ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <p className="text-[11px] text-[#6E7485]">
-                Status: {status === 'payment-success' ? 'Success' : status === 'payment-pending' ? 'Waiting (up to 5 minutes)' : 'Not completed'} · Amount: ₹{handoff.amountInr}.00
-              </p>
-              {resolvedReturnUrl && (
-                <div className="pt-2 border-t border-[#E6E7EE] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#525766]">
-                    {status === 'payment-pending'
-                      ? 'You can continue back once confirmed.'
-                      : redirectCancelled
-                        ? 'Auto-return paused.'
-                        : `Returning automatically in ${redirectCountdown}s…`}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {status !== 'payment-pending' && !redirectCancelled && (
-                      <button
-                        type="button"
-                        onClick={() => setRedirectCancelled(true)}
-                        className="text-[11px] text-[#6E7485] hover:text-[#14161D] underline underline-offset-2 cursor-pointer"
-                      >
-                        Stay here
-                      </button>
-                    )}
-                    <a
-                      href={resolvedReturnUrl}
-                      className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors"
-                    >
-                      Continue back now
-                    </a>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {status === 'payment-success' && (
-            <div className="bg-[#F8F8FA] border border-[#E6E7EE] rounded-xl p-4 space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-[#14161D]">Need more time?</p>
-                <p className="text-xs text-[#6E7485] mt-0.5">
-                  Add extra days anytime — they stack directly onto your current expiry date.
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onExtendPlan('extend15')}
-                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
-                >
-                  ₹29 · +15 days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onExtendPlan('extend30')}
-                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
-                >
-                  ₹50 · +30 days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onExtendPlan('tier59')}
-                  className="py-2 px-3 text-xs font-medium text-[#14161D] bg-white border border-[#D4D6E0] hover:border-[#14161D] rounded-lg transition-colors cursor-pointer"
-                >
-                  ₹59 · +35 days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onExtendPlan('tier69')}
-                  className="py-2 px-3 text-xs font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer"
-                >
-                  ₹69 · +41 days
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => onExtendPlan('custom', customAmountInr ?? 59)}
-                className="w-full py-2 px-3 text-xs font-medium text-[#5B3FF6] bg-white border border-[#D8D0FF] hover:border-[#5B3FF6] rounded-lg transition-colors cursor-pointer"
-              >
-                Choose a custom amount (shows exact days)
-              </button>
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row gap-3">
-            {status === 'payment-failed' ? (
-              <button
-                type="button"
-                onClick={() => onNavigate('checkout')}
-                className="flex-1 py-2.5 px-4 text-sm font-medium text-white bg-[#5B3FF6] hover:bg-[#4A2FE0] rounded-lg transition-colors cursor-pointer"
-              >
-                Try payment again
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenWorkspace}
-                className="flex-1 py-2.5 px-4 text-sm font-medium text-white bg-[#14161D] hover:bg-[#262936] rounded-lg transition-colors cursor-pointer"
-              >
-                Open my workspace
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onNavigate('contact')}
-              className="inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium text-[#14161D] bg-[#F2F2F6] hover:bg-[#E6E7EE] rounded-lg transition-colors cursor-pointer"
-            >
-              <Mail className="w-4 h-4" />
-              Contact support
-            </button>
-          </div>
-
-          <div className="pt-2 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7485]">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate('payment-success')}
-                className={`cursor-pointer ${status === 'payment-success' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
-              >
-                Confirmed
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => onNavigate('payment-pending')}
-                className={`cursor-pointer ${status === 'payment-pending' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
-              >
-                Processing
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => onNavigate('payment-failed')}
-                className={`cursor-pointer ${status === 'payment-failed' ? 'text-[#14161D] font-medium underline underline-offset-4' : 'hover:text-[#14161D]'}`}
-              >
-                Not completed
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('refunds')}
-              className="hover:text-[#14161D] underline underline-offset-2 cursor-pointer"
-            >
-              Refund policy
-            </button>
-          </div>
-        </div>
-      </main>
+      </div>
     </div>
   );
 }
