@@ -25,7 +25,7 @@ export interface RazorpayCheckoutOptions {
   amount: number;
   currency: 'INR';
   name: string;
-  description: string;
+  description?: string;
   image?: string;
   order_id: string;
   prefill?: {
@@ -33,6 +33,24 @@ export interface RazorpayCheckoutOptions {
     email?: string;
   };
   notes?: Record<string, string>;
+  config?: {
+    display?: {
+      blocks?: Record<
+        string,
+        {
+          name?: string;
+          instruments: Array<{
+            method: 'upi';
+            flows?: Array<'collect' | 'intent' | 'qr'>;
+          }>;
+        }
+      >;
+      sequence?: string[];
+      preferences?: {
+        show_default_blocks?: boolean;
+      };
+    };
+  };
   theme?: {
     color?: string;
   };
